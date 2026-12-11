@@ -22,7 +22,6 @@ PATCH_FILE="$SCRIPT_DIR/ns3ub.patch"
 TARGET_TAG="v1.0.0"
 NS3UBTOOLS_DIR="$TARGET_DIR/scratch/ns-3-ub-tools"
 NS3UBTOOLS_PATCH_FILE="$SCRIPT_DIR/ns3ub-tools.patch"
-MLP_OVERLAY_DIR="$REPO_ROOT/repro/on_demand_shard_mlp/ns3ub_overlay"
 
 echo "==== 正在初始化环境 ===="
 echo "仓库根路径: $REPO_ROOT"
@@ -187,16 +186,6 @@ if [ -f "$UB_CMAKE" ]; then
         perl -0pi -e 's!(\n\s*\$\{mpi_libraries\}\n)!\1                    \${libpoint-to-point}\n                    \${libconfig-store}\n                    ns3ubsim\n!' "$UB_CMAKE"
         echo "Added ns3ubsim link dependency to unified-bus"
     fi
-fi
-
-if [ -d "$MLP_OVERLAY_DIR/tools/mlp_sync_sweep" ]; then
-    echo "==== 正在同步 MLP shard-reduce demo overlay ===="
-    mkdir -p "$TARGET_DIR/tools"
-    rm -rf "$TARGET_DIR/tools/mlp_sync_sweep/scripts" "$TARGET_DIR/tools/mlp_sync_sweep/mlp_bench_bins"
-    mkdir -p "$TARGET_DIR/tools/mlp_sync_sweep"
-    cp -a "$MLP_OVERLAY_DIR/tools/mlp_sync_sweep/scripts" "$TARGET_DIR/tools/mlp_sync_sweep/"
-    cp -a "$MLP_OVERLAY_DIR/tools/mlp_sync_sweep/mlp_bench_bins" "$TARGET_DIR/tools/mlp_sync_sweep/"
-    echo "已同步: MLP demo scripts and benchmark sources -> $TARGET_DIR/tools/mlp_sync_sweep/"
 fi
 
 # --- 5. 编译构建 ---
