@@ -33,14 +33,12 @@ class ConfigValidator:
         sims = config.get("simulators", {})
         connections = config.get("connections", [])
         defaults = config.get("global_defaults", {})
-        gm_gw = config.get("gm_gw", {})
 
         self._validate_ips(hosts_map)
         self._validate_host_refs(sims, hosts_map)
         self._validate_env_vars(sims)
         self._validate_topology(connections, sims)
         self._validate_global_params(defaults)
-        self._validate_gm_gw(gm_gw, sims)
 
         logger.info("Configuration validation passed.")
 
@@ -217,32 +215,3 @@ class ConfigValidator:
                         f"Validation Error: Global default \'{key}\' must be a positive number."
                     )
 
-    def _validate_gm_gw(self, gm_gw: Dict, sims: Dict) -> None:
-        """
-        校验 GM/GW 按需同步配置的基础结构。
-        """
-        if not gm_gw:
-            return
-        if not isinstance(gm_gw, dict):
-            raise ValueError("Validation Error: 'gm_gw' must be a dict.")
-
-        enabled = gm_gw.get("enabled", False)
-        if not isinstance(enabled, bool):
-            raise ValueError("Validation Error: 'gm_gw.enabled' must be a boolean.")
-        if not enabled:
-            return
-
-        start_sequence = gm_gw.get("start_sequence", [])
-        if start_sequence:
-            if not isinstance(start_sequence, list):
-                raise ValueError("Validation Error: 'gm_gw.start_sequence' must be a list.")
-            unknown = [name for name in start_sequence if name not in sims]
-            if unknown:
-                raise ValueError(
-                    f"Validation Error: gm_gw.start_sequence refers to unknown simulator(s): {unknown}."
-                )
-
-        for key in ("gem5_control", "network_control"):
-            section = gm_gw.get(key, {})
-            if section and not isinstance(section, dict):
-                raise ValueError(f"Validation Error: 'gm_gw.{key}' must be a dict.")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Legacy H2 compatibility entry for the original MoE Dispatch experiment.
+"""Shared TQ runtime helpers for the scalable benchmark runners.
 
 Use ``run_ubsim_scale.py --hosts H`` for the parameterized multi-host path.
 This module remains importable because the scalable runner reuses its UBSIM
@@ -22,7 +22,7 @@ from pathlib import Path
 WORK = Path(__file__).resolve().parent
 UBSIM = Path(os.environ.get("UBSIM_BASELINE", str(WORK.parent)))
 RUNTIME = Path(os.environ.get("UBSIM_RUNTIME", str(UBSIM)))
-BASE_CONFIG = UBSIM / "example/gem5-ns3ub-ramulator/ubsim_config_mlp_mailbox_gm_gw.json"
+BASE_CONFIG = UBSIM / "example/gem5-ns3ub-ramulator/ubsim_config_mlp_tq.json"
 RAMULATOR_CONFIG = UBSIM / "example/gem5-ns3ub-ramulator/ramulator_config.yaml"
 GEM5_SE_CONFIG = UBSIM / "sims/gem5_adapter/run_ubsim_se.py"
 MAILBOX_VADDR = 0x70000000
@@ -196,29 +196,7 @@ def build_config(case_dir: Path) -> Path:
         ["gem5-0", 0, "ns3ub-0", 2],
         ["gem5-1", 0, "ns3ub-0", 3],
     ]
-    config["global_defaults"]["sync_mode"] = "disabled"
-    gm = config["gm_gw"]
-    # Keep host progress close to the minimum on-demand granularity. A 1 ns
-    # quantum lets a receiver outrun a just-arrived all-to-all record before
-    # it reaches its dependent load/poll boundary.
-    gm["gem5_quantum_ps"] = 50_000
-    gm["gem5_min_quantum_ps"] = 50_000
-    gm["gem5_max_quantum_ps"] = 1_000_000_000
-    gm["adaptive_quantum"] = False
-    gm["network_query_interval"] = 1
-    gm["recv_wait_min_ready_deliveries"] = 1
-    # When every host is blocked on a response-bearing UBSIM operation, host
-    # time cannot move the global boundary. Let ns-3 advance by a bounded
-    # 1 us of simulated time; it still stops early on a visible delivery.
-    gm["equal_time_progress_ps"] = 1_000_000
-    gm["max_iterations"] = 100_000
-    gm["wall_timeout_sec"] = 900
-    gm["ready_timeout_sec"] = 900
-    gm["control_timeout_ms"] = max(int(gm.get("control_timeout_ms", 0)), 900_000)
-    gm.setdefault("gem5_control", {})["bind_endpoint"] = host_endpoint
-    gm.setdefault("network_control", {})["endpoint"] = network_endpoint
-    gm["start_sequence"] = ["ns3ub-0", "ramulator-0", "gem5-0", "gem5-1"]
-    gm["sync_policy"] = "on_demand"
+    config["global_defaults"]["sync_mode"] = "required"
     output = case_dir / "config.json"
     output.write_text(json.dumps(config, indent=2))
     return output

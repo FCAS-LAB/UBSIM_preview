@@ -45,18 +45,6 @@ class SimManager:
                 continue
         return completed >= self.early_success_count
 
-    def run_gm_gw_controlled(self):
-        """
-        使用 GM/GW 按需同步模式运行当前 simulator 集合。
-        """
-        from src.core.gm_gw.runtime import GmGwRuntime
-
-        runtime = GmGwRuntime(self.simulators_config, self.sim_units)
-        try:
-            return runtime.run()
-        finally:
-            runtime.close()
-
     def is_master_all_finished(self) -> bool:
         """
         查询主仿真器是否已结束

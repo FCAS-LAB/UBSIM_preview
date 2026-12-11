@@ -152,7 +152,6 @@ class SimInfo:
 @dataclass
 class SimulatorsConfig:
     simulator_instances: List[SimInfo] = field(default_factory=list)
-    gm_gw: Dict[str, Any] = field(default_factory=dict)
 
     def append_simulator_instance(self, instance: SimInfo):
         self.simulator_instances.append(instance)

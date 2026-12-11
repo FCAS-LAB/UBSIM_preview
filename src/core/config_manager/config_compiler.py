@@ -238,7 +238,7 @@ class ConfigCompiler:
         :param port_configs: 端口配置字典
         :return: SimulatorsConfig对象
         """
-        output_data = SimulatorsConfig(gm_gw=self.config.get("gm_gw", {}))
+        output_data = SimulatorsConfig()
 
         for sim_name, sim_obj in sim_instances.items():
             port_list = port_configs.get(sim_name, [])

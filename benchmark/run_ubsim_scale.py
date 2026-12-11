@@ -214,7 +214,6 @@ def build_config(case_dir: Path, hosts: int, page_size: Optional[int] = None) ->
     config["global_defaults"]["link_latency"] = max(
         int(config["global_defaults"].get("link_latency", 0)), sync_ps
     )
-    config.pop("gm_gw", None)
     output = case_dir / "config.json"
     output.write_text(json.dumps(config, indent=2))
     return output

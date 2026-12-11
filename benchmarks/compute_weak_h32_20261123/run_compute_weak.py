@@ -351,18 +351,6 @@ def write_shard_ns3_config(path: Path, hosts: int, paired_ack: bool = False):
     copy_network_attributes(path)
 
 
-def gm_controlled_case(case, args):
-    return case in {"on_demand", "od_ref"}
-
-
-def case_gem5_quantum_ps(case, args):
-    if case == "od_ref":
-        return int(args.event_ref_quantum_ps)
-    if case == "on_demand":
-        return int(args.od_event_budget_ps)
-    return int(args.gem5_quantum_ps)
-
-
 def control_endpoints(case_dir: Path, count: int = 1):
     del case_dir
     ports = []
@@ -394,82 +382,11 @@ def make_config(case, hosts, case_dir, sender, reducer, args):
     sims["ns3ub-0"] = cfg["simulators"]["ns3ub-0"]
     sims["ns3ub-0"]["binary"] = str(ns3ub_host_binary())
     sims["ns3ub-0"]["args"] = str(ns3_cfg)
-    if gm_controlled_case(case, args):
-        host_endpoint, network_endpoints = control_endpoints(case_dir)
-        network_endpoint = network_endpoints[0]
-        sims["ns3ub-0"]["args"] += f" --control-endpoint {network_endpoint} --control-initial-work"
-        sims["ns3ub-0"]["control"] = {"endpoint": network_endpoint}
-    ramulator_template = cfg["simulators"]["ramulator-0"]
-    active_pairs = active_pair_indices(hosts, args)
-    for pair in active_pairs:
-        ram = dict(ramulator_template)
-        ram["binary"] = str(RAMULATOR_BINARY)
-        ram["args"] = f"--config-file {RAMULATOR_CONFIG} --ports mem-0,mem-1"
-        sims[f"ramulator-{pair}"] = ram
-    w = wrapper_path()
-    mailbox_base = int(MAILBOX_PADDR, 16)
-    active_hosts = []
-    for pair in active_pairs:
-        active_hosts += [pair * 2, pair * 2 + 1]
-    for i in active_hosts:
-        role = "sender" if i % 2 == 0 else "reducer"
-        target = i + 1 if role == "sender" else i
-        pair_base = mailbox_base + (i // 2) * 0x1000
-        pair_paddr = f"0x{pair_base:X}"
-        binary = sender if role == "sender" else reducer
-        extra = f"--mode {args.bench_mode} --iters {args.iters} --max-polls {args.max_polls}"
-        map_cache = "--ubsim-map-uncacheable "
-        sims[f"gem5-{i}"] = {
-            "host": "local",
-            "binary": str(w),
-            "args": (
-                f"--outdir={case_dir}/m5out/gem5-{i} {GEM5_SE_CONFIG} "
-                f"--binary={binary} "
-                f"--ubsim-source-id {i} --ubsim-default-target-id {i} "
-                f"--ubsim-remote-route-base {pair_paddr} --ubsim-remote-route-size 0x1000 "
-                f"--ubsim-remote-route-target-id {target} "
-                f"--ubsim-remote-payload-base {pair_paddr} --ubsim-remote-payload-size 0x1000 "
-                f"--ubsim-map-vaddr {MAILBOX_VADDR} --ubsim-map-paddr {pair_paddr} --ubsim-map-size 0x1000 {map_cache}"
-                f"-- {extra}"
-            ),
-            "role": "gem5",
-            "is_master": True,
-        }
-    cfg["simulators"] = sims
-    cfg["connections"] = []
-    for pair in active_pairs:
-        p = pair * 2
-        cfg["connections"] += [[f"ramulator-{pair}", 0, "ns3ub-0", p], [f"ramulator-{pair}", 1, "ns3ub-0", p + 1]]
-    cfg["connections"] += [[f"gem5-{i}", 0, "ns3ub-0", hosts + i] for i in active_hosts]
-    if gm_controlled_case(case, args):
-        cfg["global_defaults"]["sync_mode"] = "disabled"
-        cfg["gm_gw"]["gem5_quantum_ps"] = args.gem5_quantum_ps
-        cfg["gm_gw"]["adaptive_quantum"] = args.adaptive_quantum
-        cfg["gm_gw"]["gem5_min_quantum_ps"] = args.gem5_min_quantum_ps
-        cfg["gm_gw"]["gem5_max_quantum_ps"] = args.gem5_max_quantum_ps
-        cfg["gm_gw"]["adaptive_idle_threshold"] = args.adaptive_idle_threshold
-        cfg["gm_gw"]["adaptive_growth_factor"] = args.adaptive_growth_factor
-        cfg["gm_gw"]["network_query_interval"] = args.network_query_interval
-        cfg["gm_gw"]["recv_wait_min_ready_deliveries"] = max(1, hosts - 1)
-        cfg["gm_gw"]["max_iterations"] = args.max_iterations
-        cfg["gm_gw"]["wall_timeout_sec"] = args.timeout_s
-        cfg["gm_gw"]["ready_timeout_sec"] = args.timeout_s
-        cfg["gm_gw"]["control_timeout_ms"] = max(int(cfg["gm_gw"].get("control_timeout_ms", 0)), int(args.timeout_s * 1000))
-        cfg["gm_gw"].setdefault("gem5_control", {})["bind_endpoint"] = host_endpoint
-        cfg["gm_gw"].setdefault("network_control", {})["endpoint"] = network_endpoint
-        cfg["gm_gw"]["start_sequence"] = ["ns3ub-0"] + [f"ramulator-{pair}" for pair in active_pairs] + [f"gem5-{i}" for i in active_hosts]
-        cfg["gm_gw"]["sync_policy"] = "on_demand" if case == "on_demand" else "fixed_tq"
-        if args.bench_mode == "sparse" and args.sparse_host_quantum:
-            cfg["gm_gw"]["host_quantum_ps"] = {
-                f"gem5-{i}": (args.gem5_quantum_ps if i % 2 == 0 else args.gem5_min_quantum_ps)
-                for i in active_hosts
-            }
-    else:
-        n = int(case.split("_")[1])
-        sync_ps = n * CYCLE_PS
-        cfg["global_defaults"]["sync_interval"] = sync_ps
-        cfg["global_defaults"]["link_latency"] = max(cfg["global_defaults"].get("link_latency", 0), sync_ps)
-        cfg["global_defaults"]["sync_mode"] = "required"
+    n = int(case.split("_")[1])
+    sync_ps = n * CYCLE_PS
+    cfg["global_defaults"]["sync_interval"] = sync_ps
+    cfg["global_defaults"]["link_latency"] = max(cfg["global_defaults"].get("link_latency", 0), sync_ps)
+    cfg["global_defaults"]["sync_mode"] = "required"
     out = case_dir / "config.json"
     rendered = json.dumps(cfg, indent=2)
 
@@ -529,109 +446,11 @@ def make_shard_config(case, hosts, case_dir, sender, reducer, args, cfg):
     ns3 = dict(cfg["simulators"]["ns3ub-0"])
     ns3["binary"] = str(ns3ub_host_binary())
     ns3["args"] = str(ns3_cfg)
-    if gm_controlled_case(case, args):
-        host_endpoint, network_endpoints = control_endpoints(case_dir)
-        network_endpoint = network_endpoints[0]
-        ns3["args"] += f" --control-endpoint {network_endpoint} --control-initial-work"
-        ns3["control"] = {"endpoint": network_endpoint, "target": "ns3ub-0"}
-    sims["ns3ub-0"] = ns3
-
-    ram = dict(cfg["simulators"]["ramulator-0"])
-    ram["binary"] = str(RAMULATOR_BINARY)
-    ram["args"] = f"--config-file {RAMULATOR_CONFIG} --ports " + ",".join(f"mem-{i}" for i in range(hosts))
-    sims["ramulator-0"] = ram
-
-    w = wrapper_path()
-    map_size = 0x1000
-    recv_wait_offset = map_size
-    recv_wait_addr = int(MAILBOX_PADDR, 16) + recv_wait_offset
-    event_map_args = (
-        f"--ubsim-event-map-vaddr 0x{recv_wait_addr:X} "
-        f"--ubsim-event-map-paddr 0x{recv_wait_addr:X} "
-        f"--ubsim-event-map-size 0x1000 "
-        if case_explicit_recv else ""
-    )
-    reducer_id = hosts - 1
-    shard_bin_dir = case_dir / "shard_bins"
-    shard_bin_dir.mkdir(parents=True, exist_ok=True)
-    for i in range(hosts):
-        role = "reducer" if i == reducer_id else "sender"
-        route_target = reducer_id
-        binary = build_shard_binary(
-            shard_bin_dir / ("shard_reducer" if role == "reducer" else f"shard_worker_{i}"),
-            args.iters,
-            hosts - 1,
-            i,
-            reducer=(role == "reducer"),
-            paired_ack=args.paired_ack,
-            explicit_recv=case_explicit_recv,
-            recv_wait_offset=recv_wait_offset,
-        )
-        # The mailbox models an explicit communication/MMIO region, not cached
-        # CPU memory. Keep it uncacheable for both fixed-TQ and OD runs so the
-        # comparison isolates synchronization policy rather than cache writeback
-        # behavior.
-        map_cache = ""
-        paired_arg = " --paired-ack" if args.paired_ack else ""
-        explicit_recv_arg = " --explicit-recv" if case_explicit_recv else ""
-        recv_wait_args = (
-            f"--ubsim-recv-wait-base 0x{recv_wait_addr:X} --ubsim-recv-wait-size 0x10 "
-            if case_explicit_recv else ""
-        )
-        extra = (
-            f"--mode shard --iters {args.iters} --max-polls {args.max_polls} "
-            f"--shards {hosts} --shard-id {i}{paired_arg}{explicit_recv_arg}"
-        )
-        sims[f"gem5-{i}"] = {
-            "host": "local",
-            "binary": str(w),
-            "args": (
-                f"--outdir={case_dir}/m5out/gem5-{i} {GEM5_SE_CONFIG} "
-                f"--binary={binary} "
-                f"--ubsim-source-id {i} --ubsim-default-target-id {i} "
-                f"--ubsim-remote-route-base {MAILBOX_PADDR} --ubsim-remote-route-size 0x{map_size:X} "
-                f"--ubsim-remote-route-target-id {route_target} "
-                f"--ubsim-remote-payload-base {MAILBOX_PADDR} --ubsim-remote-payload-size 0x{map_size:X} "
-                f"{recv_wait_args}"
-                f"{event_map_args}"
-                f"--ubsim-map-vaddr {MAILBOX_VADDR} --ubsim-map-paddr {MAILBOX_PADDR} --ubsim-map-size 0x{map_size:X} {map_cache}"
-                f"-- {extra}"
-            ),
-            "role": "gem5",
-            "is_master": True,
-        }
-
-    cfg["simulators"] = sims
-    cfg["connections"] = [["ramulator-0", i, "ns3ub-0", i] for i in range(hosts)]
-    cfg["connections"] += [[f"gem5-{i}", 0, "ns3ub-0", hosts + i] for i in range(hosts)]
-    if gm_controlled_case(case, args):
-        cfg["global_defaults"]["sync_mode"] = "disabled"
-        cfg["gm_gw"]["gem5_quantum_ps"] = case_gem5_quantum_ps(case, args)
-        cfg["gm_gw"]["adaptive_quantum"] = args.adaptive_quantum
-        cfg["gm_gw"]["gem5_min_quantum_ps"] = min(
-            args.gem5_min_quantum_ps,
-            args.event_ref_quantum_ps,
-            case_gem5_quantum_ps(case, args),
-        )
-        cfg["gm_gw"]["gem5_max_quantum_ps"] = max(args.gem5_max_quantum_ps, case_gem5_quantum_ps(case, args))
-        cfg["gm_gw"]["adaptive_idle_threshold"] = args.adaptive_idle_threshold
-        cfg["gm_gw"]["adaptive_growth_factor"] = args.adaptive_growth_factor
-        cfg["gm_gw"]["network_query_interval"] = args.network_query_interval
-        cfg["gm_gw"]["recv_wait_min_ready_deliveries"] = max(1, hosts - 1)
-        cfg["gm_gw"]["max_iterations"] = args.max_iterations
-        cfg["gm_gw"]["wall_timeout_sec"] = args.timeout_s
-        cfg["gm_gw"]["ready_timeout_sec"] = args.timeout_s
-        cfg["gm_gw"]["control_timeout_ms"] = max(int(cfg["gm_gw"].get("control_timeout_ms", 0)), int(args.timeout_s * 1000))
-        cfg["gm_gw"].setdefault("gem5_control", {})["bind_endpoint"] = host_endpoint
-        cfg["gm_gw"].setdefault("network_control", {})["endpoint"] = network_endpoint
-        cfg["gm_gw"]["start_sequence"] = ["ns3ub-0", "ramulator-0"] + [f"gem5-{i}" for i in range(hosts)]
-        cfg["gm_gw"]["sync_policy"] = "event_ref" if case == "od_ref" else "on_demand"
-    else:
-        n = int(case.split("_")[1])
-        sync_ps = n * CYCLE_PS
-        cfg["global_defaults"]["sync_interval"] = sync_ps
-        cfg["global_defaults"]["link_latency"] = max(cfg["global_defaults"].get("link_latency", 0), sync_ps)
-        cfg["global_defaults"]["sync_mode"] = "required"
+    n = int(case.split("_")[1])
+    sync_ps = n * CYCLE_PS
+    cfg["global_defaults"]["sync_interval"] = sync_ps
+    cfg["global_defaults"]["link_latency"] = max(cfg["global_defaults"].get("link_latency", 0), sync_ps)
+    cfg["global_defaults"]["sync_mode"] = "required"
     out = case_dir / "config.json"
     rendered = json.dumps(cfg, indent=2)
 
@@ -711,40 +530,11 @@ def make_per_pair_config(case, hosts, case_dir, sender, reducer, args, cfg):
             }
             conns.append([f"gem5-{i}", 0, f"ns3ub-{pair}", 2 + local_id])
 
-    if gm_controlled_case(case, args):
-        cfg["global_defaults"]["sync_mode"] = "disabled"
-        cfg["gm_gw"]["gem5_quantum_ps"] = args.gem5_quantum_ps
-        cfg["gm_gw"]["adaptive_quantum"] = args.adaptive_quantum
-        cfg["gm_gw"]["gem5_min_quantum_ps"] = args.gem5_min_quantum_ps
-        cfg["gm_gw"]["gem5_max_quantum_ps"] = args.gem5_max_quantum_ps
-        cfg["gm_gw"]["adaptive_idle_threshold"] = args.adaptive_idle_threshold
-        cfg["gm_gw"]["adaptive_growth_factor"] = args.adaptive_growth_factor
-        cfg["gm_gw"]["network_query_interval"] = args.network_query_interval
-        cfg["gm_gw"]["max_iterations"] = args.max_iterations
-        cfg["gm_gw"]["wall_timeout_sec"] = args.timeout_s
-        cfg["gm_gw"]["ready_timeout_sec"] = args.timeout_s
-        cfg["gm_gw"]["control_timeout_ms"] = max(int(cfg["gm_gw"].get("control_timeout_ms", 0)), int(args.timeout_s * 1000))
-        cfg["gm_gw"].setdefault("gem5_control", {})["bind_endpoint"] = host_endpoint
-        cfg["gm_gw"]["network_controls"] = [
-            {"endpoint": network_endpoints[idx], "target": f"ns3ub-{pair}"}
-            for idx, pair in enumerate(active_pairs)
-        ]
-        if args.pair_local_coordinators:
-            cfg["gm_gw"]["pair_local_coordinators"] = True
-            cfg["gm_gw"]["pair_local_parallel"] = args.pair_local_parallel
-        cfg["gm_gw"]["start_sequence"] = [f"ns3ub-{pair}" for pair in active_pairs] + [f"ramulator-{pair}" for pair in active_pairs] + [f"gem5-{i}" for pair in active_pairs for i in (pair * 2, pair * 2 + 1)]
-        cfg["gm_gw"]["sync_policy"] = "on_demand" if case == "on_demand" else "fixed_tq"
-        if args.bench_mode == "sparse" and args.sparse_host_quantum:
-            cfg["gm_gw"]["host_quantum_ps"] = {
-                f"gem5-{i}": (args.gem5_quantum_ps if i % 2 == 0 else args.gem5_min_quantum_ps)
-                for pair in active_pairs for i in (pair * 2, pair * 2 + 1)
-            }
-    else:
-        n = int(case.split("_")[1])
-        sync_ps = n * CYCLE_PS
-        cfg["global_defaults"]["sync_interval"] = sync_ps
-        cfg["global_defaults"]["link_latency"] = max(cfg["global_defaults"].get("link_latency", 0), sync_ps)
-        cfg["global_defaults"]["sync_mode"] = "required"
+    n = int(case.split("_")[1])
+    sync_ps = n * CYCLE_PS
+    cfg["global_defaults"]["sync_interval"] = sync_ps
+    cfg["global_defaults"]["link_latency"] = max(cfg["global_defaults"].get("link_latency", 0), sync_ps)
+    cfg["global_defaults"]["sync_mode"] = "required"
     cfg["simulators"] = sims
     cfg["connections"] = conns
     out = case_dir / "config.json"
@@ -878,7 +668,7 @@ def run_case(root, case, hosts, sender, reducer, args):
     return {
         "hosts": hosts,
         "case": case,
-        "quantum_ps": case_gem5_quantum_ps(case, args) if gm_controlled_case(case, args) else "",
+        "quantum_ps": "",
         "wall_s": wall,
         "rc": rc,
         "timed_out": timed_out,
@@ -926,25 +716,16 @@ def run_case(root, case, hosts, sender, reducer, args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hosts", default="2")
-    ap.add_argument("--cases", default="tq_100,on_demand")
+    ap.add_argument("--cases", default="tq_100")
     ap.add_argument("--iters", type=int, default=512)
     ap.add_argument("--max-polls", type=int, default=5000000)
     ap.add_argument("--bench-mode", choices=("mlp", "sparse", "shard"), default="mlp")
     ap.add_argument("--paired-ack", action="store_true",
                     help="experimental shard send/receive ACK path; default keeps the original passive reducer benchmark")
-    ap.add_argument("--explicit-recv", action="store_true",
-                    help="mark reducer receive loops with a gem5-only recv-wait event for on-demand synchronization")
     ap.add_argument("--sparse-host-quantum", action="store_true")
     ap.add_argument("--pair-local-coordinators", action="store_true")
     ap.add_argument("--pair-local-parallel", action="store_true")
     ap.add_argument("--gem5-quantum-ps", type=int, default=100000)
-    ap.add_argument(
-        "--od-event-budget-ps",
-        type=int,
-        default=1000000000,
-        help="safety upper bound for strict on-demand host advance; real stops come from send/recv events",
-    )
-    ap.add_argument("--event-ref-quantum-ps", type=int, default=50000)
     ap.add_argument("--adaptive-quantum", action="store_true")
     ap.add_argument("--no-adaptive-quantum", action="store_false", dest="adaptive_quantum")
     ap.add_argument("--gem5-min-quantum-ps", type=int, default=50000)
