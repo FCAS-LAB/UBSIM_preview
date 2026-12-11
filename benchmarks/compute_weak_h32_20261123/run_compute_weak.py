@@ -44,8 +44,7 @@ BENCH_EXTRA_DEFINES = [
     for value in os.environ.get("BENCH_EXTRA_DEFINES", "").split(",")
     if value.strip()
 ]
-BASE_NO_GM = UBSIM / "example/gem5-ns3ub-ramulator/ubsim_config_mlp_mailbox_no_gm_gw.json"
-BASE_GM = UBSIM / "example/gem5-ns3ub-ramulator/ubsim_config_mlp_mailbox_gm_gw.json"
+BASE_TQ = UBSIM / "example/gem5-ns3ub-ramulator/ubsim_config_mlp_tq.json"
 RAMULATOR_CONFIG = Path(os.environ.get("UBSIM_RAMULATOR_CONFIG", str(UBSIM / "example/gem5-ns3ub-ramulator/ramulator_config.yaml"))).resolve()
 GEM5_SE_CONFIG = Path(os.environ.get("UBSIM_GEM5_CONFIG", str(UBSIM / "sims/gem5_adapter/run_ubsim_se.py"))).resolve()
 RAMULATOR_BINARY = Path(os.environ.get("UBSIM_RAMULATOR_BINARY", str(UBSIM / "bin/ramulator2_adapter"))).resolve()
@@ -383,7 +382,7 @@ def control_endpoints(case_dir: Path, count: int = 1):
 
 
 def make_config(case, hosts, case_dir, sender, reducer, args):
-    cfg = json.loads((BASE_GM if gm_controlled_case(case, args) else BASE_NO_GM).read_text())
+    cfg = json.loads(BASE_TQ.read_text())
     if args.bench_mode == "shard":
         return make_shard_config(case, hosts, case_dir, sender, reducer, args, cfg)
     if hosts > 2:
