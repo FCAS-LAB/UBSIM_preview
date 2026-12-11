@@ -1,0 +1,67 @@
+diff --git a/src/base/exception.h b/src/base/exception.h
+index 2a8af0d..6ce0e56 100644
+--- a/src/base/exception.h
++++ b/src/base/exception.h
+@@ -5,18 +5,21 @@
+ #include <string>
+ #include <string_view>
+ 
++#include <fmt/format.h>
+ #include <spdlog/spdlog.h>
+ 
+ namespace Ramulator {
+ 
+ struct InitializationError : public std::logic_error {
+   template <typename... Args>
+-  InitializationError(fmt::format_string<Args...> format_str, Args&&... args) : std::logic_error(fmt::format(format_str, std::forward<Args>(args)...)){};
++  InitializationError(const char* format_str, Args&&... args) : std::logic_error(fmt::vformat(format_str, fmt::make_format_args(args...))){};
++  InitializationError(const std::string& message) : std::logic_error(message){};
+ };
+ 
+ struct ConfigurationError : public std::runtime_error {
+   template <typename... Args>
+-  ConfigurationError(fmt::format_string<Args...> format_str, Args&&... args) : std::runtime_error(fmt::format(format_str, std::forward<Args>(args)...)){};
++  ConfigurationError(const char* format_str, Args&&... args) : std::runtime_error(fmt::vformat(format_str, fmt::make_format_args(args...))){};
++  ConfigurationError(const std::string& message) : std::runtime_error(message){};
+ };
+ 
+ }        // namespace Ramulator
+diff --git a/src/base/stats.h b/src/base/stats.h
+index f34fa41..451c23f 100644
+--- a/src/base/stats.h
++++ b/src/base/stats.h
+@@ -63,8 +63,8 @@ class StatWrapper : public StatWrapperBase {
+       return *this; 
+     };
+     template <typename... Args>
+-    StatWrapper& name(fmt::format_string<Args...> format_str, Args&&... args) { 
+-      return name(fmt::format(format_str, std::forward<Args>(args)...));
++    StatWrapper& name(const char* format_str, Args&&... args) {
++      return name(fmt::vformat(format_str, fmt::make_format_args(args...)));
+     };
+     
+     StatWrapper& desc(std::string desc) { _desc = desc; return *this; };
+diff --git a/src/dram_controller/impl/plugin/trace_recorder.cpp b/src/dram_controller/impl/plugin/trace_recorder.cpp
+index f208b1e..93f78ef 100644
+--- a/src/dram_controller/impl/plugin/trace_recorder.cpp
++++ b/src/dram_controller/impl/plugin/trace_recorder.cpp
+@@ -47,12 +47,13 @@ class TraceRecorder : public IControllerPlugin, public Implementation {
+       m_clk++;
+ 
+       if (request_found) {
+-        m_tracer->trace(
+-          "{}, {}, {}", 
+-          m_clk,
+-          m_dram->m_commands(req_it->command),
+-          fmt::join(req_it->addr_vec, ", ")
+-        );
++        m_tracer->trace(fmt::format(
++            "{}, {}, {}",
++            m_clk,
++            m_dram->m_commands(req_it->command),
++            fmt::join(req_it->addr_vec, ", ")
++          )
++        );
+       }
+ 
+     };

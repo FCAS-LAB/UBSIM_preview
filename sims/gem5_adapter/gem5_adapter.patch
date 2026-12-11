@@ -1,0 +1,88 @@
+diff --git a/src/sim/syscall_emul.hh b/src/sim/syscall_emul.hh
+index 986e394..ea81eae 100644
+--- a/src/sim/syscall_emul.hh
++++ b/src/sim/syscall_emul.hh
+@@ -22,6 +22,7 @@
+  * redistributions in binary form must reproduce the above copyright
+  * notice, this list of conditions and the following disclaimer in the
+  * documentation and/or other materials provided with the distribution;
++#include "ubsim/ubsim_adapter.hh"
+  * neither the name of the copyright holders nor the names of its
+  * contributors may be used to endorse or promote products derived from
+  * this software without specific prior written permission.
+@@ -2109,6 +2110,9 @@ mmapFunc(SyscallDesc *desc, ThreadContext *tc,
+          * make sure to clear em out!
+          */
+         p->memState->unmapRegion(start, length);
++        if (tc->getSystemPtr()->ubsimAdapter) {
++            tc->getSystemPtr()->ubsimAdapter->sendUnmapReq(start, (uint64_t)length);
++        }
+     }
+ 
+     /**
+@@ -2128,6 +2132,11 @@ mmapFunc(SyscallDesc *desc, ThreadContext *tc,
+      * mapped lazily.
+      */
+     p->memState->mapRegion(start, length, region_name, sim_fd, offset);
++    inform("GEM5_MALLOC_LOG: mmap called! Start: %#x, Length: %lu\n",
++               (Addr)start, (uint64_t)length);
++    if (tc->getSystemPtr()->ubsimAdapter) {
++        tc->getSystemPtr()->ubsimAdapter->sendMmapReq(start, (uint64_t)length);
++    }
+ 
+     return (Addr)start;
+ }
+@@ -3146,6 +3155,29 @@ munmapFunc(SyscallDesc *desc, ThreadContext *tc, VPtr<> start,
+ 
+     length = roundUp(length, p->pTable->pageSize());
+ 
++    Addr vaddr_base = static_cast<Addr>(start);
++    uint32_t pageSize = p->pTable->pageSize();
++
++    inform("GA_DEBUG: [munmap] Detected release request. VA: 0x%lx, Size: %lu bytes",
++           vaddr_base, (unsigned long)length);
++
++    int page_count = 0;
++    for (Addr curr = vaddr_base; curr < vaddr_base + length; curr += pageSize) {
++        Addr paddr;
++        if (p->pTable->translate(curr, paddr)) {
++            inform("GA_DEBUG:   -> Releasing Page %d: VA 0x%lx => PA 0x%lx",
++                   page_count++, curr, paddr);
++
++            if (tc->getSystemPtr()->ubsimAdapter) {
++                tc->getSystemPtr()->ubsimAdapter->sendUnmapReq(paddr, (uint64_t)length);
++            }
++        } else {
++            inform("GA_DEBUG:   -> Page %d: VA 0x%lx (No physical mapping found)",
++                   page_count++, curr);
++        }
++    }
++    inform("GA_DEBUG: [munmap] Finished. Total mapped pages released: %d", page_count);
++
+     p->memState->unmapRegion(start, length);
+ 
+     return 0;
+diff --git a/src/sim/system.hh b/src/sim/system.hh
+index bb64f63..aa625ce 100644
+--- a/src/sim/system.hh
++++ b/src/sim/system.hh
+@@ -63,9 +63,11 @@
+ #include "sim/se_signal.hh"
+ #include "sim/sim_object.hh"
+ #include "sim/workload.hh"
++#include "ubsim/ubsim_adapter.hh"
+ 
+ namespace gem5
+ {
++namespace memory { class UbsimAdapter; }
+ 
+ class BaseRemoteGDB;
+ class KvmVM;
+@@ -112,6 +114,7 @@ class System : public SimObject, public PCEventScope
+         deviceMemMap;
+ 
+   public:
++    gem5::memory::UbsimAdapter *ubsimAdapter = nullptr;
+ 
+     class Threads
+     {

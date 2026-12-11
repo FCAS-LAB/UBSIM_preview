@@ -1,0 +1,74 @@
+{
+  "global_defaults": {
+    "host_port": 22,
+    "username": "root",
+    "password": "root",
+    "mode": "bind",
+    "queue_entry_bytes": 1024,
+    "queue_entries": 8192,
+    "link_latency": 10000,
+    "sync_interval": 8000,
+    "sync_mode": "required",
+    "log_to_console": false
+  },
+  "hosts": {
+    "local": {
+      "ip": ""
+    }
+  },
+  "simulators": {
+    "ns3ub-0": {
+      "host": "local",
+      "binary": "./sims/ns-3-ub/build/scratch/ns3.44-ub-ubsim-host-default",
+      "args": "example/gem5-ns3ub-ramulator/ns3ub_config",
+      "role": "network",
+      "log_to_console": true
+    },
+    "ramulator-0": {
+      "host": "local",
+      "binary": "./bin/ramulator2_adapter",
+      "args": "--config-file ./example/gem5-ns3ub-ramulator/ramulator_config.yaml --ports mem-0,mem-1",
+      "role": "memory"
+    },
+    "gem5-0": {
+      "host": "local",
+      "binary": "./sims/gem5/build/X86/gem5.opt",
+      "args": "--outdir=m5out/gem5-0 ./sims/gem5_adapter/run_ubsim_se.py --binary=/home/zhuting/mlp_bench_bins/gem5_mlp_producer_iters256 --ubsim-source-id 0 --ubsim-default-target-id 0 --ubsim-remote-route-base 0x3000 --ubsim-remote-route-size 0x1000 --ubsim-remote-route-target-id 0 --ubsim-remote-payload-base 0x3000 --ubsim-remote-payload-size 0x1000 -- --iters 256",
+      "role": "gem5",
+      "is_master": true
+    },
+    "gem5-1": {
+      "host": "local",
+      "binary": "./sims/gem5/build/X86/gem5.opt",
+      "args": "--outdir=m5out/gem5-1 ./sims/gem5_adapter/run_ubsim_se.py --binary=/home/zhuting/mlp_bench_bins/gem5_mlp_consumer_iters256 --ubsim-source-id 1 --ubsim-default-target-id 1 --ubsim-remote-route-base 0x3000 --ubsim-remote-route-size 0x1000 --ubsim-remote-route-target-id 1 --ubsim-remote-payload-base 0x3000 --ubsim-remote-payload-size 0x1000 -- --max-polls 2000000",
+      "role": "gem5",
+      "is_master": true
+    }
+  },
+  "connections": [
+    [
+      "ramulator-0",
+      0,
+      "ns3ub-0",
+      0
+    ],
+    [
+      "ramulator-0",
+      1,
+      "ns3ub-0",
+      1
+    ],
+    [
+      "gem5-0",
+      0,
+      "ns3ub-0",
+      2
+    ],
+    [
+      "gem5-1",
+      0,
+      "ns3ub-0",
+      3
+    ]
+  ]
+}

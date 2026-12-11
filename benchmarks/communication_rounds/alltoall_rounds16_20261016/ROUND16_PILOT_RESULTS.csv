@@ -1,0 +1,4 @@
+benchmark,rounds,hosts,UBSIM_wall_s,SST_wall_s,UBSIM_valid,SST_valid,records_per_rank,total_records,total_doorbells,SST_flushes
+alltoall,16,2,1.410495892,6.329,True,True,16,32,32,64
+alltoall,16,4,3.334198311,8.459,True,True,48,192,192,384
+alltoall,16,8,11.631617606,14.544,True,True,112,896,896,1792

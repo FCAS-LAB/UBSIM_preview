@@ -1,0 +1,403 @@
+From 790dfb6daca5d34d3692ac7f6958d195fdd3f3f9 Mon Sep 17 00:00:00 2001
+From: y30056354 <yangjiahai1@huawei.com>
+Date: Wed, 11 Mar 2026 11:06:11 +0800
+Subject: [PATCH] repair by yjh
+
+---
+ CMakeLists.txt                                | 34 ++++++++++-----
+ src/CMakeLists.txt                            |  3 ++
+ src/dram/dram.h                               |  1 +
+ src/dram/impl/DDR3.cpp                        |  1 +
+ src/dram/impl/DDR4-RVRR.cpp                   |  1 +
+ src/dram/impl/DDR4-VRR.cpp                    |  1 +
+ src/dram/impl/DDR4.cpp                        |  1 +
+ src/dram/impl/DDR5-RVRR.cpp                   |  1 +
+ src/dram/impl/DDR5-VRR.cpp                    |  1 +
+ src/dram/impl/DDR5.cpp                        | 42 ++++++++++---------
+ src/dram/impl/GDDR6.cpp                       |  1 +
+ src/dram/impl/HBM.cpp                         |  1 +
+ src/dram/impl/HBM2.cpp                        |  1 +
+ src/dram/impl/HBM3.cpp                        |  7 +++-
+ src/dram/impl/LPDDR5.cpp                      |  1 +
+ .../impl/bh_dram_controller.cpp               |  2 +
+ .../impl/generic_dram_controller.cpp          |  2 +
+ .../impl/prac_dram_controller.cpp             |  2 +
+ 18 files changed, 72 insertions(+), 31 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 94a917b..320cf4e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -42,15 +42,15 @@ include_directories(${yaml-cpp_SOURCE_DIR}/include)
+ message("Done configuring yaml-cpp.")
+ 
+ message("Configuring spdlog...")
+-FetchContent_Declare(
+-  spdlog                             
+-  GIT_REPOSITORY https://github.com/gabime/spdlog.git
+-  GIT_TAG        v1.11.0     
+-  SOURCE_DIR     ${CMAKE_SOURCE_DIR}/ext/spdlog
+-)
+-FetchContent_MakeAvailable(spdlog)
+-include_directories(${spdlog_SOURCE_DIR}/include)
+-message("Done configuring spdlog.")
++# FetchContent_Declare(
++#   spdlog
++#   GIT_REPOSITORY https://github.com/gabime/spdlog.git
++#   GIT_TAG        v1.11.0
++#   SOURCE_DIR     ${CMAKE_SOURCE_DIR}/ext/spdlog
++# )
++# FetchContent_MakeAvailable(spdlog)
++# include_directories(${spdlog_SOURCE_DIR}/include)
++# message("Done configuring spdlog.")
+ 
+ message("Configuring argparse...")
+ FetchContent_Declare(
+@@ -62,6 +62,19 @@ FetchContent_Declare(
+ FetchContent_MakeAvailable(argparse)
+ include_directories(${argparse_SOURCE_DIR}/include)
+ message("Done configuring argparse.")
++
++# Use system spdlog
++find_package(spdlog REQUIRED)
++message("Done configuring system spdlog.")
++
++# 设置 ROOT_PATH（用于 UBSIM adapter）
++# 优先使用环境变量，其次使用相对路径
++if(DEFINED ENV{ROOT_PATH})
++    set(ROOT_PATH "$ENV{ROOT_PATH}" CACHE PATH "UBSIM root directory")
++else()
++    set(ROOT_PATH "${CMAKE_SOURCE_DIR}/../.." CACHE PATH "UBSIM root directory")
++endif()
++message(STATUS "ROOT_PATH: ${ROOT_PATH}")
+ ##################################
+ 
+ include_directories(${CMAKE_SOURCE_DIR}/src)
+@@ -73,7 +86,8 @@ set_target_properties(ramulator PROPERTIES
+ target_link_libraries(
+   ramulator 
+   PUBLIC yaml-cpp
+-  PUBLIC spdlog
++  PUBLIC fmt
++  PUBLIC spdlog::spdlog
+ )
+ 
+ add_executable(ramulator-exe)
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index dc6ded5..f02b4e0 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -7,6 +7,9 @@ add_subdirectory(addr_mapper)
+ add_subdirectory(dram)
+ add_subdirectory(dram_controller)
+ 
++# UBSIM Adapter
++add_subdirectory(ubsim)
++
+ target_sources(
+   ramulator-exe
+   PRIVATE 
+diff --git a/src/dram/dram.h b/src/dram/dram.h
+index 823c827..1f12032 100644
+--- a/src/dram/dram.h
++++ b/src/dram/dram.h
+@@ -57,6 +57,7 @@ class IDRAM : public Clocked<IDRAM> {
+     TimingCons m_timing_cons;           // The actual timing constraints used by Ramulator's DRAM model
+ 
+     Clk_t m_read_latency = -1;          // Number of cycles needed between issuing RD command and receiving data.
++    Clk_t m_write_latency = -1;
+ 
+   /***********************************************
+    *                   Power
+diff --git a/src/dram/impl/DDR3.cpp b/src/dram/impl/DDR3.cpp
+index 8833a60..a544a9b 100644
+--- a/src/dram/impl/DDR3.cpp
++++ b/src/dram/impl/DDR3.cpp
+@@ -343,6 +343,7 @@ class DDR3 : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+diff --git a/src/dram/impl/DDR4-RVRR.cpp b/src/dram/impl/DDR4-RVRR.cpp
+index 23539e0..7d3a04c 100644
+--- a/src/dram/impl/DDR4-RVRR.cpp
++++ b/src/dram/impl/DDR4-RVRR.cpp
+@@ -490,6 +490,7 @@ class DDR4RVRR : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // apply latency factor
+       std::cout << "latency_factor_vrr: " << m_latency_factor_vrr << std::endl;
+diff --git a/src/dram/impl/DDR4-VRR.cpp b/src/dram/impl/DDR4-VRR.cpp
+index a1b696a..a99e449 100644
+--- a/src/dram/impl/DDR4-VRR.cpp
++++ b/src/dram/impl/DDR4-VRR.cpp
+@@ -464,6 +464,7 @@ class DDR4VRR : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+diff --git a/src/dram/impl/DDR4.cpp b/src/dram/impl/DDR4.cpp
+index 0c154e0..02275ad 100644
+--- a/src/dram/impl/DDR4.cpp
++++ b/src/dram/impl/DDR4.cpp
+@@ -433,6 +433,7 @@ class DDR4 : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+diff --git a/src/dram/impl/DDR5-RVRR.cpp b/src/dram/impl/DDR5-RVRR.cpp
+index 856b8a8..2d1926f 100644
+--- a/src/dram/impl/DDR5-RVRR.cpp
++++ b/src/dram/impl/DDR5-RVRR.cpp
+@@ -571,6 +571,7 @@ class DDR5RVRR : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // apply latency factor
+       std::cout << "latency_factor_vrr: " << m_latency_factor_vrr << std::endl;
+diff --git a/src/dram/impl/DDR5-VRR.cpp b/src/dram/impl/DDR5-VRR.cpp
+index 8b4e409..99017e9 100644
+--- a/src/dram/impl/DDR5-VRR.cpp
++++ b/src/dram/impl/DDR5-VRR.cpp
+@@ -567,6 +567,7 @@ class DDR5VRR : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+diff --git a/src/dram/impl/DDR5.cpp b/src/dram/impl/DDR5.cpp
+index 1162f41..59129f5 100644
+--- a/src/dram/impl/DDR5.cpp
++++ b/src/dram/impl/DDR5.cpp
+@@ -28,9 +28,11 @@ class DDR5 : public IDRAM, public Implementation {
+ 
+     inline static const std::map<std::string, std::vector<int>> timing_presets = {
+       //   name         rate   nBL  nCL nRCD   nRP  nRAS   nRC   nWR  nRTP nCWL nPPD nCCDS nCCDS_WR nCCDS_WTR nCCDL nCCDL_WR nCCDL_WTR nRRDS nRRDL nFAW nRFC1 nRFC2 nRFCsb nREFI nREFSBRD nRFM1 nRFM2 nRFMsb nDRFMab nDRFMsb nCS, tCK_ps
+-      {"DDR5_3200AN",  {3200,   8,  24,  24,   24,   52,   75,   48,   12,  22,  2,    8,     8,     22+8+4,    8,     16,    22+8+16,   8,   -1,   -1,  -1,   -1,   -1,    -1,     30,    -1,   -1,   -1,     -1,     -1,    2,   625}},
+-      {"DDR5_3200BN",  {3200,   8,  26,  26,   26,   52,   77,   48,   12,  24,  2,    8,     8,     24+8+4,    8,     16,    24+8+16,   8,   -1,   -1,  -1,   -1,   -1,    -1,     30,    -1,   -1,   -1,     -1,     -1,    2,   625}},
+-      {"DDR5_3200C",   {3200,   8,  28,  28,   28,   52,   79,   48,   12,  26,  2,    8,     8,     26+8+4,    8,     16,    26+8+16,   8,   -1,   -1,  -1,   -1,   -1,    -1,     30,    -1,   -1,   -1,     -1,     -1,    2,   625}},
++      {"DDR5_3200AN",  {3200,   8,  24,  24,   24,   52,   75,   48,   12,  22,  2,    8,     8,     22+8+4,    8,     16,    22+8+16,   8,   -1,   -1,  -1,   -1,   -1,    -1,     48,    -1,   -1,   -1,     -1,     -1,    2,   625}},
++      {"DDR5_3200BN",  {3200,   8,  26,  26,   26,   52,   77,   48,   12,  24,  2,    8,     8,     24+8+4,    8,     16,    24+8+16,   8,   -1,   -1,  -1,   -1,   -1,    -1,     48,    -1,   -1,   -1,     -1,     -1,    2,   625}},
++      {"DDR5_3200C",   {3200,   8,  28,  28,   28,   52,   79,   48,   12,  26,  2,    8,     8,     26+8+4,    8,     16,    26+8+16,   8,   -1,   -1,  -1,   -1,   -1,    -1,     48,    -1,   -1,   -1,     -1,     -1,    2,   625}},
++      {"DDR5_4800AN",  {4800,   8,  34,  34,   34,   77,   111,  72,   18,  32,  2,    8,     8,     32+8+6,    12,    48,    32+8+24,   8,   -1,   -1,  -1,   -1,   -1,    -1,     73,    -1,   -1,   -1,     -1,     -1,    2,   416}},
++      {"DDR5_4800",    {4800,  16,  42,  40,   40,   77,   111,  72,   18,  40,  2,    8,     8,     32+8+6,    12,    48,    32+8+24,   8,   -1,   -1,  -1,   -1,   -1,    -1,     73,    -1,   -1,   -1,     -1,     -1,    2,   416}},
+     };
+ 
+     inline static const std::map<std::string, std::vector<double>> voltage_presets = {
+@@ -218,7 +220,6 @@ class DDR5 : public IDRAM, public Implementation {
+       set_rowhits();
+       set_rowopens();
+       set_powers();
+-      
+       create_nodes();
+     };
+ 
+@@ -405,21 +406,22 @@ class DDR5 : public IDRAM, public Implementation {
+       int rate_id = [](int rate) -> int {
+         switch (rate) {
+           case 3200:  return 0;
++          case 4800:  return 1;
+           default:    return -1;
+         }
+       }(m_timing_vals("rate"));
+ 
+-      constexpr int nRRDL_TABLE[3][1] = {
+-      // 3200  
+-        { 5, },  // x4
+-        { 5, },  // x8
+-        { 5, },  // x16
++      constexpr int nRRDL_TABLE[3][2] = {
++      // 3200  4800
++        { 5,    12, },  // x4
++        { 5,    12, },  // x8
++        { 5,    12, },  // x16
+       };
+-      constexpr int nFAW_TABLE[3][1] = {
+-      // 3200  
+-        { 40, },  // x4
+-        { 32, },  // x8
+-        { 32, },  // x16
++      constexpr int nFAW_TABLE[3][2] = {
++      // 3200  4800
++        { 40,   40},  // x4
++        { 32,   32},  // x8
++        { 32,   32},  // x16
+       };
+ 
+       if (dq_id != -1 && rate_id != -1) {
+@@ -428,9 +430,9 @@ class DDR5 : public IDRAM, public Implementation {
+       }
+ 
+       // tCCD_L_WR2 (with RMW) table
+-      constexpr int nCCD_L_WR2_TABLE[1] = {
+-      // 3200  
+-        32,
++      constexpr int nCCD_L_WR2_TABLE[2] = {
++      // 3200  4800
++        32,      32,
+       };
+       if (dq_id == 0) {
+         m_timing_vals("nCCDL_WR") = nCCD_L_WR2_TABLE[rate_id];
+@@ -509,6 +511,7 @@ class DDR5 : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+@@ -517,11 +520,12 @@ class DDR5 : public IDRAM, public Implementation {
+           /*** Channel ***/ 
+           // Two-Cycle Commands
+           {.level = "channel", .preceding = {"ACT", "RD", "RDA", "WR", "WRA"}, .following = all_commands, .latency = 2},
++          // add nPPD constraint that applies to any combination of precharge commands (PREab, PREsb, PREpb) (source: DDR5 JEDEC page 452)
++          {.level = "channel", .preceding = {"PREsb", "PREA"}, .following = {"PREsb", "PREA"}, .latency = V("nPPD")},
+ 
+           // CAS <-> CAS
+           /// Data bus occupancy
+-          {.level = "channel", .preceding = {"RD", "RDA"}, .following = {"RD", "RDA"}, .latency = V("nBL")},
+-          {.level = "channel", .preceding = {"WR", "WRA"}, .following = {"WR", "WRA"}, .latency = V("nBL")},
++          {.level = "channel", .preceding = {"RD", "RDA", "WR", "WRA"}, .following = {"RD", "RDA", "WR", "WRA"}, .latency = V("nBL")},
+ 
+           /*** Rank (or different BankGroup) ***/ 
+           // CAS <-> CAS
+diff --git a/src/dram/impl/GDDR6.cpp b/src/dram/impl/GDDR6.cpp
+index 2a1f784..5ca53c0 100644
+--- a/src/dram/impl/GDDR6.cpp
++++ b/src/dram/impl/GDDR6.cpp
+@@ -336,6 +336,7 @@ class GDDR6 : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+diff --git a/src/dram/impl/HBM.cpp b/src/dram/impl/HBM.cpp
+index 1e430f2..3919f79 100644
+--- a/src/dram/impl/HBM.cpp
++++ b/src/dram/impl/HBM.cpp
+@@ -289,6 +289,7 @@ class HBM : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+diff --git a/src/dram/impl/HBM2.cpp b/src/dram/impl/HBM2.cpp
+index cfee169..72db398 100644
+--- a/src/dram/impl/HBM2.cpp
++++ b/src/dram/impl/HBM2.cpp
+@@ -291,6 +291,7 @@ class HBM2 : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+diff --git a/src/dram/impl/HBM3.cpp b/src/dram/impl/HBM3.cpp
+index 2aa9e43..6b58302 100644
+--- a/src/dram/impl/HBM3.cpp
++++ b/src/dram/impl/HBM3.cpp
+@@ -17,6 +17,7 @@ class HBM3 : public IDRAM, public Implementation {
+     inline static const std::map<std::string, std::vector<int>> timing_presets = {
+       //   name       rate   nBL  nCL  nRCDRD  nRCDWR  nRP  nRAS  nRC  nWR  nRTPS  nRTPL  nCWL  nCCDS  nCCDL  nRRDS  nRRDL  nWTRS  nWTRL  nRTW  nFAW  nRFC  nRFCSB  nREFI  nREFISB  nRREFD  tCK_ps
+       {"HBM3_2Gbps",  {2000,   4,   7,    7,      7,     7,   17,  19,   8,    2,     3,    2,    1,      2,     2,     3,     3,     4,    3,    15,   -1,   160,   3900,     -1,      8,   1000}},
++      {"HBM3_hmc",    {2000,   4,  18,   14,     14,     7,   17,  19,  16,    2,     3,   13,    1,      2,     2,     3,     3,     4,    3,    15,   -1,   160,   3900,     -1,      8,   2500}},
+       // TODO: Find more sources on HBM3 timings...
+     };
+ 
+@@ -244,8 +245,9 @@ class HBM3 : public IDRAM, public Implementation {
+         }
+         m_timing_vals("rate") = *dq;
+       }
+-      int tCK_ps = 1E6 / (m_timing_vals("rate") / 2);
+-      m_timing_vals("tCK_ps") = tCK_ps;
++      // int tCK_ps = 1E6 / (m_timing_vals("rate") / 2);
++      // m_timing_vals("tCK_ps") = tCK_ps;
++      int tCK_ps = m_timing_vals("tCK_ps");
+ 
+       // Refresh timings
+       // tRFC table (unit is nanosecond!)
+@@ -296,6 +298,7 @@ class HBM3 : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+diff --git a/src/dram/impl/LPDDR5.cpp b/src/dram/impl/LPDDR5.cpp
+index 78de3de..7fb9c01 100644
+--- a/src/dram/impl/LPDDR5.cpp
++++ b/src/dram/impl/LPDDR5.cpp
+@@ -337,6 +337,7 @@ class LPDDR5 : public IDRAM, public Implementation {
+ 
+       // Set read latency
+       m_read_latency = m_timing_vals("nCL") + m_timing_vals("nBL16");
++      m_write_latency = m_timing_vals("nCWL") + m_timing_vals("nBL") + m_timing_vals("nWR");
+ 
+       // Populate the timing constraints
+       #define V(timing) (m_timing_vals(timing))
+diff --git a/src/dram_controller/impl/bh_dram_controller.cpp b/src/dram_controller/impl/bh_dram_controller.cpp
+index 64e7c75..25e423a 100644
+--- a/src/dram_controller/impl/bh_dram_controller.cpp
++++ b/src/dram_controller/impl/bh_dram_controller.cpp
+@@ -164,6 +164,8 @@ class BHDRAMController final : public IBHDRAMController, public Implementation {
+             pending.push_back(*req_it);
+           } else if (req_it->type_id == Request::Type::Write) {
+             // TODO: Add code to update statistics
++            req_it->depart = m_clk + m_dram->m_write_latency;
++            pending.push_back(*req_it);
+           }
+           buffer->remove(req_it);
+         } else {
+diff --git a/src/dram_controller/impl/generic_dram_controller.cpp b/src/dram_controller/impl/generic_dram_controller.cpp
+index a1f9f9b..85b24e1 100644
+--- a/src/dram_controller/impl/generic_dram_controller.cpp
++++ b/src/dram_controller/impl/generic_dram_controller.cpp
+@@ -210,6 +210,8 @@ class GenericDRAMController final : public IDRAMController, public Implementatio
+             pending.push_back(*req_it);
+           } else if (req_it->type_id == Request::Type::Write) {
+             // TODO: Add code to update statistics
++            req_it->depart = m_clk + m_dram->m_write_latency;
++            pending.push_back(*req_it);
+           }
+           buffer->remove(req_it);
+         } else {
+diff --git a/src/dram_controller/impl/prac_dram_controller.cpp b/src/dram_controller/impl/prac_dram_controller.cpp
+index ff157e0..8cb4651 100644
+--- a/src/dram_controller/impl/prac_dram_controller.cpp
++++ b/src/dram_controller/impl/prac_dram_controller.cpp
+@@ -208,6 +208,8 @@ public:
+                 }
+                 else if (req_it->type_id == Request::Type::Write) {
+                     // TODO: Add code to update statistics
++                    req_it->depart = m_clk + m_dram->m_write_latency;
++                    pending.push_back(*req_it);
+                 }
+                 buffer->remove(req_it);
+             }
+
+base-commit: 5e58d25f1a6efbbe6a4dceb42025d4af43fc75c6
+-- 
+2.28.0.windows.1
+

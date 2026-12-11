@@ -1,0 +1,37 @@
+{
+  "global_defaults": {
+    "host_port": 22,
+    "username": "root",
+    "password": "root",
+    "mode": "bind",
+    "queue_entry_bytes": 1024,
+    "queue_entries": 8192,
+    "link_latency": 10000,
+    "sync_interval": 10000,
+    "sync_mode": "required",
+    "log_to_console": false
+  },
+  "hosts": {
+    "local": {
+      "ip": ""
+    }
+  },
+  "simulators": {
+    "gem5-0": {
+      "host": "local",
+      "binary": "./sims/gem5/build/ALL/gem5.opt",
+      "args": "--outdir=m5out/gem5-0 ./sims/gem5_adapter/run_ubsim_se.py --binary=./sims/gem5_adapter/bin/gem5_hello --isa auto --cpu-type=timing -- -n 10 input.txt",
+      "log_to_console": true,
+      "is_master": true
+    },
+    "basicmem-0": {
+      "host": "local",
+      "binary": "./bin/basicmem",
+      "args": "",
+      "log_to_console": false
+    }
+  },
+  "connections": [
+      ["gem5-0", 0, "basicmem-0", 0]
+  ]
+}

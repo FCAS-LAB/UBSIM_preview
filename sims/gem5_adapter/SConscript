@@ -1,0 +1,63 @@
+# -*- mode:python -*-
+Import('*')
+import os
+
+# 1. 注册你的 SimObject 和源文件
+SimObject('UbsimAdapter.py', sim_objects=['UbsimAdapter'])
+Source('ubsim_adapter.cc')
+
+# 2. 注册你的 DebugFlag
+DebugFlag("UbsimAdapter")
+
+# 3. 处理外部 UBSIM 库链接
+ubsim_root = os.environ.get('UBSIM_PATH')
+if ubsim_root:
+    ubsim_src_dir = os.path.join(ubsim_root, 'src')
+    ubsim_include_dir = os.path.join(ubsim_root, 'include')
+    # 添加头文件搜索路径
+    env.Append(CPPPATH=[ubsim_include_dir, ubsim_root, ubsim_src_dir])
+    old_abi_deps = os.path.join(
+        ubsim_root,
+        'sims',
+        'ns-3-ub',
+        'tools',
+        'mlp_sync_sweep',
+        'runtime',
+        'old_abi_devs',
+        'usr',
+    )
+    compat_deps = os.path.join(
+        ubsim_root,
+        'sims',
+        'ns-3-ub',
+        'tools',
+        'mlp_sync_sweep',
+        'runtime',
+        'compat_devs',
+        'usr',
+    )
+    compat_include = os.path.join(old_abi_deps, 'include')
+    if not os.path.isdir(compat_include):
+        compat_include = os.path.join(compat_deps, 'include')
+    compat_lib = os.path.join(old_abi_deps, 'lib', 'x86_64-linux-gnu')
+    if os.path.isdir(compat_include):
+        env.AppendUnique(CPPPATH=[compat_include])
+    if os.path.isdir(compat_lib):
+        env.AppendUnique(LIBPATH=[compat_lib])
+
+    # 查找并链接静态库 libubsim.a
+    lib_path = None
+    for loc in ['lib/libubsim.a', 'bin/libubsim.a', 'libubsim.a']:
+        full_path = os.path.join(ubsim_root, loc)
+        if os.path.isfile(full_path):
+            lib_path = File(full_path)
+            break
+
+    if lib_path:
+        # 链接 UBSIM 及其依赖
+        env.AppendUnique(LIBS=[lib_path, 'zmq', 'fmt', 'spdlog'])
+    else:
+        print("Warning: UBSIM library (libubsim.a) not found in UBSIM_PATH!")
+else:
+    print("Error: UBSIM_PATH not set. UbsimAdapter will not be compiled.")
+    sys.exit(1)

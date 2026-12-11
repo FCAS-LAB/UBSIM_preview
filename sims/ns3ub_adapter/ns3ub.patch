@@ -1,0 +1,1431 @@
+diff --git a/src/unified-bus/CMakeLists.txt b/src/unified-bus/CMakeLists.txt
+index 8f19093..f6ffacc 100644
+--- a/src/unified-bus/CMakeLists.txt
++++ b/src/unified-bus/CMakeLists.txt
+@@ -15,6 +15,10 @@ if(${ENABLE_MPI})
+   )
+ endif()
+ 
++set(ubsim_path $ENV{UBSIM_PATH})
++
++include_directories(${ubsim_path}/lib)
++
+ build_lib(
+   LIBNAME unified-bus
+   SOURCE_FILES
+@@ -39,6 +43,7 @@ build_lib(
+ 	model/protocol/ub-congestion-control.cc
+ 	model/protocol/ub-caqm.cc
+ 	model/protocol/ub-flow-control.cc
++	model/protocol/ub-memory-manager.cc
+ 	model/ub-queue-manager.cc
+ 	model/ub-fault.cc
+   HEADER_FILES
+@@ -65,12 +70,16 @@ build_lib(
+ 	model/protocol/ub-congestion-control.h
+ 	model/protocol/ub-caqm.h
+ 	model/protocol/ub-flow-control.h
++	model/protocol/ub-memory-manager.h
+ 	model/ub-queue-manager.h
+ 	model/ub-tag.h
+ 	model/ub-fault.h
+   LIBRARIES_TO_LINK ${libnetwork}
+                     ${libinternet}
+                     ${mpi_libraries}
++					${libpoint-to-point}
++					${libconfig-store}
++					ns3ubsim
+   TEST_SOURCES test/ub-test.cc
+ )
+ 
+diff --git a/src/unified-bus/model/protocol/ub-api-ldst-thread.cc b/src/unified-bus/model/protocol/ub-api-ldst-thread.cc
+index 7a40d65..2b3304c 100644
+--- a/src/unified-bus/model/protocol/ub-api-ldst-thread.cc
++++ b/src/unified-bus/model/protocol/ub-api-ldst-thread.cc
+@@ -249,8 +249,13 @@ Ptr<Packet> UbApiLdstThread::GenDataPacket(Ptr<UbMemTask> memTask, uint32_t payl
+ {
+     NS_LOG_DEBUG("GenDataPacket");
+     // Store/load request: DLH cNTH cTAH(0x03/0x06) [cMAETAH] Payload
+-    Ptr<Packet> p = Create<Packet>(payloadSize);
++    uint32_t payloadOffset = memTask->GetPayloadOffset();
++    Ptr<Packet> p = (memTask->GetType() == UbMemOperationType::STORE && memTask->HasPayload())
++                        ? memTask->CreatePayloadFragment(payloadOffset, payloadSize)
++                        : Create<Packet>(payloadSize);
+     UbCompactMAExtTah cMAETah;
++    cMAETah.SetVirtualAddress(memTask->GetCurrentAddress());
++    memTask->UpdateAddress(payloadSize);
+     cMAETah.SetLength((uint8_t)payloadSize);
+     p->AddHeader(cMAETah);
+     // add cTAH (Compact Transaction Header)
+diff --git a/src/unified-bus/model/protocol/ub-api-ldst.cc b/src/unified-bus/model/protocol/ub-api-ldst.cc
+index b3b127a..905157d 100644
+--- a/src/unified-bus/model/protocol/ub-api-ldst.cc
++++ b/src/unified-bus/model/protocol/ub-api-ldst.cc
+@@ -5,7 +5,7 @@
+ #include "ns3/ub-datatype.h"
+ #include "ns3/ub-controller.h"
+ #include "ub-api-ldst.h"
+-
++#include "ns3/ub-memory-manager.h"
+ namespace ns3 {
+ NS_LOG_COMPONENT_DEFINE("UbApiLdst");
+ 
+@@ -55,6 +55,8 @@ TypeId UbApiLdst::GetTypeId(void)
+ UbApiLdst::UbApiLdst()
+ {
+     NS_LOG_DEBUG("UbApiLdst created");
++    m_processLoadRspCb = MakeCallback(&UbApiLdst::ProcessLoadResponse, this);
++    m_processStoreAckCb = MakeCallback(&UbApiLdst::ProcessStoreAck, this);
+ }
+ 
+ UbApiLdst::~UbApiLdst()
+@@ -83,8 +85,8 @@ std::vector<Ptr<UbApiLdstThread>> UbApiLdst::GetLdstThreads()
+     return m_ldstThreadVector;
+ }
+ 
+-void UbApiLdst::PushMemTask(uint32_t src, uint32_t dest, uint32_t size, uint32_t taskId,
+-                            UbMemOperationType type, uint32_t threadId)
++void UbApiLdst::PushMemTask(uint32_t src, uint32_t dest, uint32_t size, uint64_t address, uint32_t taskId,
++                            UbMemOperationType type, uint32_t threadId, Ptr<Packet> payload)
+ {
+     NS_LOG_DEBUG("PushMemTask, threadId: " << std::to_string(threadId));
+     // 判断threadid是否在合理范围
+@@ -106,9 +108,13 @@ void UbApiLdst::PushMemTask(uint32_t src, uint32_t dest, uint32_t size, uint32_t
+     } else {
+         NS_ASSERT_MSG(0, "task type is wrong");
+     }
+-    
++    ubMemTask->SetAddress(address);
++
+     ubMemTask->SetMemTaskId(taskId);
+     ubMemTask->SetType(type);
++    if (type == UbMemOperationType::STORE && payload != nullptr) {
++        ubMemTask->SetPayload(payload);
++    }
+     m_memTaskQueue.push_back(ubMemTask);
+ 
+     m_taskThreadMap[taskId] = threadId;
+@@ -122,6 +128,11 @@ void UbApiLdst::SetClientCallback(Callback<void, uint32_t> cb)
+     FinishCallback = cb;
+ }
+ 
++void UbApiLdst::SetUbsimClientCallback(Callback<void, uint32_t, uint8_t> cb)
++{
++    UbsimFinishCallback = cb;
++}
++
+ /**
+  * 接收到一个数据包，调用此函数处理，产生ack
+  */
+@@ -138,22 +149,17 @@ void UbApiLdst::RecvDataPacket(Ptr<Packet> packet, uint8_t vlIndex, uint8_t vl,
+     UbDatalinkPacketHeader linkPacketHeader;
+     UbCompactAckTransactionHeader caTaHeader;
+     UbCna16NetworkHeader memHeader;
+-    
++
+     packet->RemoveHeader(linkPacketHeader);
+     packet->RemoveHeader(memHeader);
+ 
+-    Ptr<Packet> ackp;
+-    // 收到store数据包
+-    if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE)) {
+-        ackp = Create<Packet>(0);
+-        caTaHeader.SetTaOpcode(TaOpcode::TA_OPCODE_TRANSACTION_ACK);
+-    } else if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_READ)) {
+-        caTaHeader.SetTaOpcode(TaOpcode::TA_OPCODE_READ_RESPONSE);
+-        ackp = Create<Packet>(m_loadRspSize);
+-    }
+-
+     UbCompactTransactionHeader cTaHeader;
+-    packet->PeekHeader(cTaHeader);
++    packet->RemoveHeader(cTaHeader);
++
++    UbCompactMAExtTah cMAETah;
++    packet->RemoveHeader(cMAETah);
++    uint64_t virtualAddress = cMAETah.GetVirtualAddress();
++    NS_LOG_DEBUG("virtualAddress:" << virtualAddress);
+     uint16_t taskId = cTaHeader.GetIniTaSsn();
+     caTaHeader.SetIniTaSsn(taskId);
+     // 根据taskid去查map，若没有记录，则是第一个要回的response
+@@ -162,16 +168,67 @@ void UbApiLdst::RecvDataPacket(Ptr<Packet> packet, uint8_t vlIndex, uint8_t vl,
+         PeerSendFirstPacketACKsNotify(m_nodeId, taskId, type);
+     }
+ 
++    // 获取源和目
++    uint32_t src = utils::Cna16ToNodeId(memHeader.GetScna());
++    uint32_t dest = utils::Cna16ToNodeId(memHeader.GetDcna());
++
+     uint16_t tmp = memHeader.GetScna();
+     memHeader.SetScna(memHeader.GetDcna());
+     memHeader.SetDcna(tmp);
++    // 收到store数据包
++
++    Ptr<Packet> ackp;
++    auto memoryManager = NodeList::GetNode(m_nodeId)->GetObject<UbController>()->GetMemoryManager();
++    if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE)) {
++        caTaHeader.SetTaOpcode(TaOpcode::TA_OPCODE_TRANSACTION_ACK);
++        Ptr<Packet> storePayload = packet->Copy();
++        ackp = Create<Packet>(0);
++        // 需要保存上下文信息以便在回调中使用
++        PendingResponseContext context;
++        context.caTaHeader = caTaHeader;
++        context.memHeader = memHeader;
++        context.vlIndex = vlIndex;
++        context.vl = vl;
++        context.taskId = taskId;
++        m_pendingResponses[ackp->GetUid()] = context;
++
++        if (memoryManager != nullptr) {
++            // 使用内存管理器处理store ack，传递特定的回调函数
++            memoryManager->ProcessMemorySegment(storePayload->GetSize(), type, virtualAddress, src, dest, ackp,
++                                                m_processStoreAckCb, storePayload);
++        } else {
++            ProcessStoreAck(ackp);
++        }
+ 
+-    ackp->AddHeader(caTaHeader);
+-    ackp->AddHeader(memHeader);
+-    UbDataLink::GenPacketHeader(ackp, false, true, vlIndex, vl, 0, 1,
+-                                UbDatalinkHeaderConfig::PACKET_UB_MEM);
+-    
+-    Ipv4Address ip_node = utils::NodeIdToIp(utils::Cna16ToNodeId(memHeader.GetDcna()));
++    } else if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_READ)) {
++        caTaHeader.SetTaOpcode(TaOpcode::TA_OPCODE_READ_RESPONSE);
++        ackp = Create<Packet>(m_loadRspSize);
++        // 需要保存上下文信息以便在回调中使用
++        PendingResponseContext context;
++        context.caTaHeader = caTaHeader;
++        context.memHeader = memHeader;
++        context.vlIndex = vlIndex;
++        context.vl = vl;
++        context.taskId = taskId;
++        m_pendingResponses[ackp->GetUid()] = context;
++
++        if (memoryManager != nullptr) {
++            // 使用内存管理器处理load response，传递特定的回调函数
++            memoryManager->ProcessMemorySegment(m_loadRspSize, type, virtualAddress, src, dest, ackp, m_processLoadRspCb);
++        } else {
++            ProcessLoadResponse(ackp);
++        }
++    }
++}
++
++void UbApiLdst::SendResponsePacket(Ptr<Packet> packet)
++{
++    PendingResponseContext context = m_pendingResponses[packet->GetUid()];
++    packet->AddHeader(context.caTaHeader);
++    packet->AddHeader(context.memHeader);
++    UbDataLink::GenPacketHeader(packet, false, true, context.vlIndex, context.vl, 0, 1,
++                                 UbDatalinkHeaderConfig::PACKET_UB_MEM);
++    Ipv4Address ip_node = utils::NodeIdToIp(utils::Cna16ToNodeId(context.memHeader.GetDcna()));
+ 
+     auto node = NodeList::GetNode(m_nodeId);
+     auto sw = node->GetObject<UbSwitch>();
+@@ -179,12 +236,10 @@ void UbApiLdst::RecvDataPacket(Ptr<Packet> packet, uint8_t vlIndex, uint8_t vl,
+     std::vector<uint16_t> vec = sw->GetRoutingProcess()->GetShortestOutPorts(ip_node.Get());
+     uint16_t destPort = vec[0]; // 暂时使用第0个
+ 
+-    sw->AddPktToVoq(ackp, destPort, m_queuePriority, destPort);
++    sw->AddPktToVoq(packet, destPort, m_queuePriority, destPort);
+ 
+     Ptr<UbPort> triggerPort = DynamicCast<UbPort>(node->GetDevice(destPort));
+     triggerPort->TriggerTransmit(); // 触发发送
+-
+-    NS_LOG_DEBUG("RecvDataPacket");
+ }
+ 
+ Ptr<UbApiLdstThread> UbApiLdst::GetUbLdstThreadByThreadId(uint32_t threadId)
+@@ -219,9 +274,11 @@ void UbApiLdst::RecvResponse(Ptr<Packet> p)
+     m_taskAckcountMap[taskId]++;
+ 
+     uint32_t psnCnt = 0;
++    uint8_t opType = 0;
+     for (size_t i = 0; i < m_memTaskQueue.size(); i++) {
+         if (m_memTaskQueue[i]->GetMemTaskId() == taskId) {
+             psnCnt = m_memTaskQueue[i]->GetPsnSize();
++            opType = static_cast<uint8_t>(m_memTaskQueue[i]->GetType());
+             break;
+         }
+     }
+@@ -230,7 +287,12 @@ void UbApiLdst::RecvResponse(Ptr<Packet> p)
+         LastPacketACKsNotify(m_nodeId, taskId);
+         MemTaskCompletesNotify(m_nodeId, taskId);
+         NS_LOG_INFO("MEM Task Finishes, taskId: " << std::to_string(taskId));
+-        FinishCallback(taskId); // 调用应用层的回调
++        
++        if (!UbsimFinishCallback.IsNull()) {
++            UbsimFinishCallback(taskId, opType);
++        } else if (!FinishCallback.IsNull()) {
++            FinishCallback(taskId); // 调用应用层的回调
++        }
+     } else {
+         // 继续发包
+         GetUbLdstThreadByThreadId(m_taskThreadMap[taskId])->GenPacketAndSend();
+@@ -269,4 +331,17 @@ void UbApiLdst::PeerSendFirstPacketACKsNotify(uint32_t nodeId, uint32_t taskId,
+     m_tracePeerSendFirstPacketACKsNotify(nodeId, taskId, type);
+ }
+ 
+-} // namespace ns3
+\ No newline at end of file
++void UbApiLdst::ProcessLoadResponse(Ptr<Packet> packet)
++{
++    NS_LOG_DEBUG("Processing load response packet");
++    // 这里可以根据需要处理load response的特殊逻辑
++    SendResponsePacket(packet);
++}
++
++void UbApiLdst::ProcessStoreAck(Ptr<Packet> packet)
++{
++    NS_LOG_DEBUG("Processing store ack packet");
++    // 这里可以根据需要处理store ack的特殊逻辑
++    SendResponsePacket(packet);
++}
++} // namespace ns3
+diff --git a/src/unified-bus/model/protocol/ub-api-ldst.h b/src/unified-bus/model/protocol/ub-api-ldst.h
+index eb46a61..36e4eb4 100644
+--- a/src/unified-bus/model/protocol/ub-api-ldst.h
++++ b/src/unified-bus/model/protocol/ub-api-ldst.h
+@@ -20,11 +20,13 @@ namespace ns3 {
+         virtual ~UbApiLdst();
+ 
+         void SetUbLdst(uint32_t nodeId);
+-        void PushMemTask(uint32_t src, uint32_t dest, uint32_t size, uint32_t taskId,
+-                         UbMemOperationType type, uint32_t threadId);
++        void PushMemTask(uint32_t src, uint32_t dest, uint32_t size, uint64_t address, uint32_t taskId,
++                            UbMemOperationType type, uint32_t threadId, Ptr<Packet> payload = nullptr);
+         void RecvResponse(Ptr<Packet> p);
+         void SetClientCallback(Callback<void, uint32_t> cb);
++        void SetUbsimClientCallback(Callback<void, uint32_t, uint8_t> cb);
+         Callback<void, uint32_t> FinishCallback;
++        Callback<void, uint32_t, uint8_t> UbsimFinishCallback;
+         void RecvDataPacket(Ptr<Packet> p, uint8_t vlIndex, uint8_t vl, uint8_t type);
+         Ptr<UbApiLdstThread> GetUbLdstThreadByThreadId(uint32_t threadId);
+         uint32_t GetThreadNum();
+@@ -32,13 +34,30 @@ namespace ns3 {
+ 
+     private:
+         void DoDispose() override;
++        // 不同的回调函数处理不同的场景
++        void ProcessLoadResponse(Ptr<Packet> packet);
++        void ProcessStoreAck(Ptr<Packet> packet);
++
+         TracedCallback<uint32_t, uint32_t> m_traceLastPacketACKsNotify;
+         TracedCallback<uint32_t, uint32_t> m_traceMemTaskCompletesNotify;
+         TracedCallback<uint32_t, uint32_t, uint32_t> m_tracePeerSendFirstPacketACKsNotify;
+ 
++        Callback<void, Ptr<Packet>> m_processLoadRspCb;
++        Callback<void, Ptr<Packet>> m_processStoreAckCb;
++
+         void LastPacketACKsNotify(uint32_t nodeId, uint32_t taskId);
+         void MemTaskCompletesNotify(uint32_t nodeId, uint32_t taskId);
+         void PeerSendFirstPacketACKsNotify(uint32_t nodeId, uint32_t taskId, uint32_t type);
++        void SendResponsePacket(Ptr<Packet> packet);
++
++        // 保存待处理的回包上下文信息
++        struct PendingResponseContext {
++            UbCompactAckTransactionHeader caTaHeader;
++            UbCna16NetworkHeader memHeader;
++            uint8_t vlIndex;
++            uint8_t vl;
++            uint16_t taskId;
++        };
+ 
+         uint32_t m_nodeId;
+         std::deque<Ptr<UbMemTask>> m_memTaskQueue;
+@@ -52,6 +71,7 @@ namespace ns3 {
+         std::map<uint32_t, UbMemOperationType> m_taskTypeMap; // taskid和任务类型对应关系
+         std::map<uint32_t, uint32_t> m_taskThreadMap; // taskid和threadid对应关系
+         std::map<uint32_t, uint32_t> m_taskAckcountMap; // taskid和收到的ack数目
++        std::map<uint32_t, PendingResponseContext> m_pendingResponses; // taskId -> context
+     };
+ } // namespace ns3
+ 
+diff --git a/src/unified-bus/model/protocol/ub-function.cc b/src/unified-bus/model/protocol/ub-function.cc
+index 8cd2e90..fbb7103 100644
+--- a/src/unified-bus/model/protocol/ub-function.cc
++++ b/src/unified-bus/model/protocol/ub-function.cc
+@@ -204,12 +204,12 @@ void UbFunction::PushWqeToJetty(Ptr<UbWqe> wqe, uint32_t jettyNum)
+     }
+ }
+ 
+-void UbFunction::PushLdstTask(uint32_t src, uint32_t dest, uint32_t size, uint32_t taskId,
+-                              UbMemOperationType type, uint32_t threadId)
++void UbFunction::PushLdstTask(uint32_t src, uint32_t dest, uint32_t size, uint64_t address, uint32_t taskId,
++                              UbMemOperationType type, uint32_t threadId, Ptr<Packet> payload)
+ {
+     NS_LOG_DEBUG(this);
+     if (m_apiLdst != nullptr) {
+-        m_apiLdst->PushMemTask(src, dest, size, taskId, type, threadId);
++        m_apiLdst->PushMemTask(src, dest, size, address, taskId, type, threadId, payload);
+     } else {
+         NS_LOG_WARN("Get ldst failed");
+     }
+@@ -548,4 +548,4 @@ void UbJetty::DoDispose()
+ }
+ 
+ 
+-} // namespace ns3
+\ No newline at end of file
++} // namespace ns3
+diff --git a/src/unified-bus/model/protocol/ub-function.h b/src/unified-bus/model/protocol/ub-function.h
+index f5ea132..96de76c 100644
+--- a/src/unified-bus/model/protocol/ub-function.h
++++ b/src/unified-bus/model/protocol/ub-function.h
+@@ -71,8 +71,8 @@ namespace ns3 {
+          * @brief push mem load or store task
+          * @param Client传入内存语义任务
+          */
+-        void PushLdstTask(uint32_t src, uint32_t dest, uint32_t size, uint32_t taskId,
+-                           UbMemOperationType type, uint32_t threadId);
++        void PushLdstTask(uint32_t src, uint32_t dest, uint32_t size, uint64_t address, uint32_t taskId,
++                              UbMemOperationType type, uint32_t threadId, Ptr<Packet> payload = nullptr);
+     private:
+         void DoDispose() override;
+         Ptr<UbApiLdst> m_apiLdst;
+diff --git a/src/unified-bus/model/ub-app.cc b/src/unified-bus/model/ub-app.cc
+index 37a600c..12683d7 100644
+--- a/src/unified-bus/model/ub-app.cc
++++ b/src/unified-bus/model/ub-app.cc
+@@ -91,7 +91,7 @@ void UbApp::SendTraffic(TrafficRecord record)
+         SetFinishCallback(MakeCallback(&UbApp::OnMemTaskCompleted, this), ldst);
+         NS_LOG_INFO("MEM Task Starts, taskId: " << record.taskId);
+         MemTaskStartsNotify(GetNode()->GetId(), record.taskId);
+-        ubFunc->PushLdstTask(record.sourceNode, record.destNode, record.dataSize,
++        ubFunc->PushLdstTask(record.sourceNode, record.destNode, record.dataSize, record.address,
+                           record.taskId, type, threadId);
+         threadId++;
+         if (threadId >= ldst->GetThreadNum()) {
+diff --git a/src/unified-bus/model/ub-controller.cc b/src/unified-bus/model/ub-controller.cc
+index 6f5740c..198c739 100644
+--- a/src/unified-bus/model/ub-controller.cc
++++ b/src/unified-bus/model/ub-controller.cc
+@@ -6,6 +6,7 @@
+ #include "protocol/ub-datalink.h"
+ #include "protocol/ub-transaction.h"
+ #include "ns3/ub-network-address.h"
++#include "ns3/ub-memory-manager.h"
+ using namespace utils;
+ namespace ns3 {
+ 
+@@ -258,4 +259,14 @@ Ptr<UbTransportChannel> UbController::GetTpByMap(uint32_t key)
+     return nullptr;
+ }
+ 
++void UbController::CreateMemoryManager()
++{
++    m_memoryManger = CreateObject<UbMemoryManager>();
++}
++ 
++Ptr<UbMemoryManager> UbController::GetMemoryManager()
++{
++    return m_memoryManger;
++}
++
+ } // namespace ns3
+diff --git a/src/unified-bus/model/ub-controller.h b/src/unified-bus/model/ub-controller.h
+index 52b2088..4b14083 100644
+--- a/src/unified-bus/model/ub-controller.h
++++ b/src/unified-bus/model/ub-controller.h
+@@ -20,6 +20,7 @@ class UbTransportChannel;
+ class UbTransportGroup;
+ class UbDataLink;
+ class UbPort;
++class UbMemoryManager;
+ 
+ /**
+  * @brief UB Management Unit
+@@ -130,8 +131,13 @@ public:
+ 
+     std::map<uint32_t, Ptr<UbTransportChannel>> GetTpnMap() const;
+ 
++    void CreateMemoryManager();
++ 
++    Ptr<UbMemoryManager> GetMemoryManager();
++
+ private:
+     Ptr<UbFunction> m_function; // 功能层
++    Ptr<UbMemoryManager> m_memoryManger;
+     // Resource storage
+     std::map<uint32_t, Ptr<UbTransportChannel>> m_numToTp{};   // 协议规定TPH中的TP number，在生成TP时，赋值为m_transports_count
+     uint32_t m_transportsCount{0}; // increment only，用于标识tpn
+diff --git a/src/unified-bus/model/ub-datatype.h b/src/unified-bus/model/ub-datatype.h
+index b9ae02f..141810f 100644
+--- a/src/unified-bus/model/ub-datatype.h
++++ b/src/unified-bus/model/ub-datatype.h
+@@ -6,6 +6,7 @@
+ #include "ns3/ipv4-address.h"
+ #include "ns3/object.h"
+ #include "ns3/core-module.h"
++#include "ns3/packet.h"
+ 
+ #include <bitset>
+ #include <cstdint>
+@@ -217,6 +218,16 @@ public:
+         return m_size;
+     }
+ 
++    uint64_t GetAddress() const
++    {
++        return m_address;
++    }
++
++    uint64_t GetCurrentAddress() const
++    {
++        return m_addressCurrent;
++    }
++
+     UbPriority GetPriority() const
+     {
+         return m_priority;
+@@ -251,6 +262,17 @@ public:
+         m_psnCnt = (m_size + m_packetSize - 1) / m_packetSize;
+     }
+ 
++    void SetPayload(Ptr<Packet> payload)
++    {
++        m_payload = payload ? payload->Copy() : nullptr;
++    }
++
++    void SetAddress(uint64_t address)
++    {
++        m_addressCurrent = address;
++        m_address = address;
++    }
++
+     void SetPriority(UbPriority priority)
+     {
+         m_priority = priority;
+@@ -262,6 +284,26 @@ public:
+         return m_bytesLeft;
+     }
+ 
++    uint32_t GetPayloadOffset() const
++    {
++        return m_size - m_bytesLeft;
++    }
++
++    bool HasPayload() const
++    {
++        return m_payload != nullptr;
++    }
++
++    Ptr<Packet> CreatePayloadFragment(uint32_t offset, uint32_t size) const
++    {
++        if (m_payload == nullptr || offset >= m_payload->GetSize()) {
++            return Create<Packet>(size);
++        }
++        uint32_t available = m_payload->GetSize() - offset;
++        uint32_t fragmentSize = std::min(size, available);
++        return m_payload->CreateFragment(offset, fragmentSize);
++    }
++
+     // ========== 业务逻辑方法 ==========
+     // 判断MEM是否已经发送完成（即剩余字节为0）
+     bool IsSentCompleted() const
+@@ -319,6 +361,12 @@ public:
+         return actualSent;
+     }
+ 
++    uint64_t UpdateAddress(uint32_t sentBytes)
++    {
++        m_addressCurrent += sentBytes;
++        return m_addressCurrent;
++    }
++
+ private:
+     // ========== 全局信息 ==========
+     uint32_t m_memTaskId;           // MemTask标识符（Node范围内唯一）。仅用于数据收集。
+@@ -327,12 +375,15 @@ private:
+     uint32_t m_dest;                // 目的节点标识符
+     UbMemOperationType m_type = UbMemOperationType::STORE; // 操作类型
+     uint32_t m_size = 0;                                     // MemTask数据大小 (字节)
++    uint64_t m_address = 0;                                  // MemTask起始地址
++    uint64_t m_addressCurrent = 0;                           // 当前 MemTask 包的地址
+     UbPriority m_priority = UB_PRIORITY_DEFAULT;             // MemTask优先级 (0-15, 0最高)
+ 
+     uint32_t m_psnCnt = 0;          // 总计获取的数据包个数计数
+     uint32_t m_bytesLeft = 0;       // 剩余的字节数
+     uint32_t m_msn = 0;
+     uint32_t m_packetSize = 512;
++    Ptr<Packet> m_payload;
+ };
+ 
+ // ============================================================================
+@@ -1123,4 +1174,3 @@ constexpr bool ROUTING_SHORTEST = true;   // 1: shortest paths
+ } // namespace ns3
+ 
+ #endif /* UB_DATATYPE_H */
+-
+diff --git a/src/unified-bus/model/ub-network-address.h b/src/unified-bus/model/ub-network-address.h
+index 1ed5159..dbddbef 100644
+--- a/src/unified-bus/model/ub-network-address.h
++++ b/src/unified-bus/model/ub-network-address.h
+@@ -19,6 +19,7 @@ struct TrafficRecord
+     int sourceNode;
+     int destNode;
+     int dataSize;
++    uint64_t address;
+     string opType;
+     int priority;
+     string delay;
+diff --git a/src/unified-bus/model/ub-traffic-gen.cc b/src/unified-bus/model/ub-traffic-gen.cc
+index 74d3935..4f639fb 100644
+--- a/src/unified-bus/model/ub-traffic-gen.cc
++++ b/src/unified-bus/model/ub-traffic-gen.cc
+@@ -128,7 +128,11 @@ void UbTrafficGen::ScheduleNextTasks()
+             auto taskIt = m_tasks.find(taskId);
+             if (taskIt != m_tasks.end()) {
+                 auto app = DynamicCast<UbApp>(NodeList::GetNode(taskIt->second.sourceNode)->GetApplication(0));
+-                app->SendTraffic(taskIt->second);
++                Time taskDelay = Time(0);
++                if(!taskIt->second.delay.empty()) {
++                    taskDelay = Time(taskIt->second.delay);
++                }
++                Simulator::Schedule(taskDelay, &UbApp::SendTraffic, app, taskIt->second);
+                 NS_LOG_DEBUG("Scheduled task " << taskId);
+             }
+         }
+diff --git a/src/unified-bus/model/ub-utils.cc b/src/unified-bus/model/ub-utils.cc
+index 9c4f96e..b8cdd39 100644
+--- a/src/unified-bus/model/ub-utils.cc
++++ b/src/unified-bus/model/ub-utils.cc
+@@ -454,6 +454,10 @@ void UbUtils::CreateNode(const string &filename)
+     }
+     file.close();
+     // 创建节点
++    int deviceNodes = 0;
++    for(auto it: nodeEle_map) {
++        if(it.second.nodeTypeStr == "DEVICE") deviceNodes++;
++    }
+     for (auto it: nodeEle_map) {
+         string nodeIdStr = it.second.nodeIdStr;
+         string nodeTypeStr = it.second.nodeTypeStr;
+@@ -467,6 +471,10 @@ void UbUtils::CreateNode(const string &filename)
+             Ptr<UbController> ubCtrl = CreateObject<UbController>();
+             node->AggregateObject(ubCtrl);
+             ubCtrl->CreateUbFunction();
++            ubCtrl->CreateMemoryManager();
++            ubCtrl->GetMemoryManager()->SetNode(node);
++            ubCtrl->GetMemoryManager()->SetDeviceNodeNum(deviceNodes);
++            ubCtrl->GetMemoryManager()->Initialize();
+             sw->SetNodeType(UB_DEVICE);
+         } else if (nodeTypeStr == "SWITCH") {
+             sw->SetNodeType(UB_SWITCH);
+@@ -670,6 +678,8 @@ void UbUtils::SetRecord(int fieldCount, string field, TrafficRecord &record)
+         case FIELDCOUNT::DATASIZE:
+             record.dataSize = stoi(field);
+             break;
++        case FIELDCOUNT::ADDRESS:
++            record.address = static_cast<uint64_t>(std::stoull(field, nullptr, 16));
+         case FIELDCOUNT::OPTYPE:
+             record.opType = field;
+             break;
+diff --git a/src/unified-bus/model/ub-utils.h b/src/unified-bus/model/ub-utils.h
+index 629a72b..7b5a3c4 100644
+--- a/src/unified-bus/model/ub-utils.h
++++ b/src/unified-bus/model/ub-utils.h
+@@ -32,6 +32,7 @@
+ #include "ns3/random-variable-stream.h"
+ #include "ns3/enum.h"
+ #include "ns3/ub-fault.h"
++#include "ns3/ub-memory-manager.h"
+ using namespace std;
+ using namespace ns3;
+ 
+@@ -90,6 +91,7 @@ private:
+        SOURCENODE = 1,
+        DESTNODE = 2,
+        DATASIZE,
++       ADDRESS,
+        OPTYPE,
+        PRIORITY,
+        DELAY,
+diff --git a/scratch/ub-ubsim-host.cc b/scratch/ub-ubsim-host.cc
+new file mode 100644
+index 0000000..7108e35
+--- /dev/null
++++ b/scratch/ub-ubsim-host.cc
+@@ -0,0 +1,178 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include "ns3/ub-utils.h"
++#include "ns3/ubsim-gm-gw-control.h"
++
++#include <adapter/logging/logger.h>
++#include <chrono>
++#include <cstdlib>
++#include <ctime>
++#include <iomanip>
++#include <iostream>
++#include <signal.h>
++#include <sstream>
++#include <vector>
++
++using namespace utils;
++
++void SignalHandler(int signum)
++{
++    (void)signum;
++    LogStatsCompleted("ns3-ub");
++    exit(0);
++}
++
++void CheckExampleProcess()
++{
++    double sim_time_us = Simulator::Now().GetMicroSeconds();
++    auto now = std::chrono::system_clock::now();
++    std::time_t t = std::chrono::system_clock::to_time_t(now);
++    std::tm tm_buf{};
++    localtime_r(&t, &tm_buf);
++    double val = sim_time_us;
++    const char* unit = " us";
++    int precision = 0;
++    if (sim_time_us >= 1e6) {
++        val = sim_time_us / 1e6;
++        unit = " s";
++        precision = 6;
++    } else if (sim_time_us >= 1e3) {
++        val = sim_time_us / 1e3;
++        unit = " ms";
++        precision = 3;
++    }
++    std::ostringstream oss;
++    oss.setf(std::ios::fixed);
++    oss << "[" << std::put_time(&tm_buf, "%H:%M:%S") << "] "
++        << "Simulation time progress: " << std::setprecision(precision) << val << unit;
++    std::cout << "\r" << oss.str() << std::flush;
++    if (!UbTrafficGen::Get()->IsCompleted()) {
++        Simulator::Schedule(NanoSeconds(500), &CheckExampleProcess);
++        return;
++    }
++    std::cout << std::endl;
++    Simulator::Stop();
++}
++
++void RunCase(const string& configPath)
++{
++    RngSeedManager::SetSeed(10);
++    string LoadConfigFilePath = configPath + "/network_attribute.txt";
++    UbUtils::Get()->SetComponentsAttribute(LoadConfigFilePath);
++    UbUtils::Get()->CreateTraceDir();
++    string NodeConfigFile = configPath + "/node.csv";
++    UbUtils::Get()->CreateNode(NodeConfigFile);
++    string TopoConfigFile = configPath + "/topology.csv";
++    UbUtils::Get()->CreateTopo(TopoConfigFile);
++    string RouterConfigFile = configPath + "/routing_table.csv";
++    UbUtils::Get()->AddRoutingTable(RouterConfigFile);
++    string TpConfigFile = configPath + "/transport_channel.csv";
++    TpConnectionManager retConnectionManager = UbUtils::Get()->CreateTp(TpConfigFile);
++    UbUtils::Get()->TopoTraceConnect();
++    string TrafficConfigFile = configPath + "/traffic.csv";
++    auto trafficData = UbUtils::Get()->ReadTrafficCSV(TrafficConfigFile);
++
++    BooleanValue gFaultEnable;
++    UbUtils::Get()->g_fault_enable.GetValue(gFaultEnable);
++    if (gFaultEnable.Get()) {
++        string FaultConfigFile = configPath + "/fault.csv";
++        UbUtils::Get()->InitFaultMoudle(FaultConfigFile);
++    }
++
++    UbUtils::Get()->PrintTimestamp("Start Client.");
++    for (auto& record : trafficData) {
++        auto node = NodeList::GetNode(record.sourceNode);
++        if (node->GetNApplications() == 0) {
++            Ptr<UbApp> client = CreateObject<UbApp>();
++            node->AddApplication(client);
++            UbUtils::Get()->ClientTraceConnect(record.sourceNode);
++        }
++        UbTrafficGen::Get()->AddTask(record);
++        Ptr<ns3::UbApp> client = DynamicCast<ns3::UbApp>(node->GetApplication(0));
++        client->GetTpnConn(retConnectionManager.GetConnectionManagerByNode(record.sourceNode));
++    }
++}
++
++int main(int argc, char* argv[])
++{
++    std::vector<char*> queryArgv;
++    queryArgv.push_back(argv[0]);
++    for (int i = 1; i < argc; ++i) {
++        string arg = string(argv[i]);
++        if (arg == "--control-endpoint" && i + 1 < argc) {
++            ++i;
++            continue;
++        }
++        if (arg.rfind("--control-endpoint=", 0) == 0 || arg == "--control-initial-work") {
++            continue;
++        }
++        queryArgv.push_back(argv[i]);
++    }
++    if (UbUtils::Get()->QueryAttributeInfor(static_cast<int>(queryArgv.size()), queryArgv.data())) {
++        return 0;
++    }
++
++    signal(SIGINT, SignalHandler);
++    signal(SIGTERM, SignalHandler);
++
++    auto start = std::chrono::high_resolution_clock::now();
++    Time::SetResolution(Time::PS);
++    ns3::LogComponentEnableAll(LOG_PREFIX_TIME);
++
++    LogComponentEnable("UbMemoryManager", LOG_LEVEL_ALL);
++    LogComponentEnable("UbsimMemDev", LOG_LEVEL_ALL);
++    LogComponentEnable("GmGwNetworkControlBridge", LOG_LEVEL_ALL);
++
++    string configPath = "scratch/2nodes_single-tp";
++    string controlEndpoint;
++    bool controlInitialWork = false;
++    for (int i = 1; i < argc; ++i) {
++        string arg = string(argv[i]);
++        if (arg == "--control-endpoint" && i + 1 < argc) {
++            controlEndpoint = string(argv[++i]);
++        } else if (arg.rfind("--control-endpoint=", 0) == 0) {
++            controlEndpoint = arg.substr(string("--control-endpoint=").size());
++        } else if (arg == "--control-initial-work") {
++            controlInitialWork = true;
++        } else if (!arg.empty() && arg[0] != '-') {
++            configPath = arg;
++        }
++    }
++
++    string runCase = "Run case: " + configPath;
++    LogStatsInfo("ns3-ub", "{}", runCase);
++    UbUtils::Get()->PrintTimestamp(runCase);
++    RunCase(configPath);
++    auto sim_wall_start = std::chrono::high_resolution_clock::now();
++
++    if (!controlEndpoint.empty()) {
++        auto& gmGwBridge = ns3::ubsim::GmGwNetworkControlBridge::Get();
++        if (!gmGwBridge.Bind(controlEndpoint)) {
++            return 2;
++        }
++        if (controlInitialWork) {
++            gmGwBridge.MarkWorkPending();
++        }
++        gmGwBridge.Serve();
++    } else {
++        Simulator::Run();
++    }
++
++    auto sim_wall_end = std::chrono::high_resolution_clock::now();
++    UbUtils::Get()->Destroy();
++    Simulator::Destroy();
++    UbUtils::Get()->PrintTimestamp("Simulator finished!");
++    auto trace_wall_start = std::chrono::high_resolution_clock::now();
++    UbUtils::Get()->ParseTrace();
++
++    auto end = std::chrono::high_resolution_clock::now();
++    UbUtils::Get()->PrintTimestamp("Program finished.");
++    double config_wall_s = std::chrono::duration_cast<std::chrono::microseconds>(sim_wall_start - start).count() / 1e6;
++    double run_wall_s = std::chrono::duration_cast<std::chrono::microseconds>(sim_wall_end - sim_wall_start).count() / 1e6;
++    double trace_wall_s = std::chrono::duration_cast<std::chrono::microseconds>(end - trace_wall_start).count() / 1e6;
++    double total_wall_s = std::chrono::duration_cast<std::chrono::microseconds>(end - start).count() / 1e6;
++    UbUtils::Get()->PrintTimestamp("Wall-clock (config phase): " + std::to_string(config_wall_s) + " s");
++    UbUtils::Get()->PrintTimestamp("Wall-clock (run phase): " + std::to_string(run_wall_s) + " s");
++    UbUtils::Get()->PrintTimestamp("Wall-clock (trace phase): " + std::to_string(trace_wall_s) + " s");
++    UbUtils::Get()->PrintTimestamp("Wall-clock (total): " + std::to_string(total_wall_s) + " s");
++    return 0;
++}
+diff --git a/src/unified-bus/model/protocol/ub-memory-manager.cc b/src/unified-bus/model/protocol/ub-memory-manager.cc
+new file mode 100644
+index 0000000..06d4847
+--- /dev/null
++++ b/src/unified-bus/model/protocol/ub-memory-manager.cc
+@@ -0,0 +1,481 @@
++#include "ub-memory-manager.h"
++#include "ns3/simulator.h"
++#include "ns3/ub-controller.h"
++
++namespace ns3 {
++
++NS_LOG_COMPONENT_DEFINE("UbMemoryManager");
++NS_OBJECT_ENSURE_REGISTERED(UbMemoryManager);
++
++std::atomic<uint32_t> UbMemoryManager::m_taskId{0};
++
++TypeId UbMemoryManager::GetTypeId(void)
++{
++    static TypeId tid = TypeId("ns3::UbMemoryManager")
++                            .SetParent<Object>()
++                            .SetGroupName("UnifiedBus")
++                            .AddAttribute("UseUbsimMemDev",
++                                          "Whether to use ubsim memdev for memory operations.",
++                                          BooleanValue(false),
++                                          MakeBooleanAccessor(&UbMemoryManager::m_useUbsimMemDev),
++                                          MakeBooleanChecker())
++                            .AddAttribute("UseUbSimUpperDev",
++                                          "Whether to use ubsim upper dev for upper memory operations.",
++                                          BooleanValue(false),
++                                          MakeBooleanAccessor(&UbMemoryManager::m_useUbsimUpperDev),
++                                          MakeBooleanChecker());
++    return tid;
++}
++
++
++UbMemoryManager::UbMemoryManager()
++    : m_processingDelay(NanoSeconds(66))
++{
++    NS_LOG_FUNCTION(this);
++}
++
++UbMemoryManager::~UbMemoryManager()
++{
++    NS_LOG_FUNCTION(this);
++}
++
++void UbMemoryManager::DoInitialize(void)
++{
++    Object::DoInitialize();
++    
++    Ptr<UbController> ubCtrl = m_node->GetObject<UbController>();
++    Ptr<UbFunction> ubFunc = ubCtrl->GetUbFunction();
++    Ptr<UbApiLdst> ubApiLdst = ubFunc->GetUbLdst();
++    ubApiLdst->SetClientCallback(MakeCallback(&UbMemoryManager::HandleTaskCompletion, this));
++    
++    if (m_useUbsimMemDev && m_node && !m_memDev) {
++        if (InitializeUbsimMemDev_()) {
++            m_initializedUbsimMemDev = true;
++            NS_LOG_INFO("UbsimMemDev initialized in DoInitialize, node id=" << m_node->GetId());
++        } else {
++            NS_LOG_WARN("Failed to initialize UbsimMemDev in DoInitialize, node id=" << m_node->GetId());
++        }
++    } else if (m_useUbsimMemDev && !m_node) {
++        NS_LOG_WARN("UseUbsimMemDev is true but m_node is not set!");
++    }
++
++    // 上游dev
++    if (m_useUbsimUpperDev && m_node && !m_upperDev) {
++        if (InitializeUbsimUpperDev_()) {
++            NS_LOG_INFO("UbsimUpperDev initialized in DoInitialize, node id=" << m_node->GetId());
++        } else {
++            NS_LOG_WARN("Failed to initialize UbsimUpperDev in DoInitialize, node id=" << m_node->GetId());
++        }
++    } else if (m_useUbsimUpperDev && !m_node) {
++        NS_LOG_WARN("UbsimUpperDev is true but m_node is not set!");
++    }
++}
++
++// DoInitialize is intentionally not overridden here; ubsim memdev initialization
++// is performed lazily in ProcessMemorySegment when attributes and node are ready.
++
++void UbMemoryManager::SetNode(Ptr<Node> node)
++{
++    m_node = node;
++}
++
++bool UbMemoryManager::InitializeUbsimMemDev_()
++{
++    m_memDev = CreateObject<ubsim::UbsimMemDev>();
++    // 规定前面的 0.....GetId()-1 端口用来 mem 端口，GetId()........2GetId()-1 用来上游（gem5）端口 
++    NS_LOG_DEBUG("Initializing UbsimMemDev with PortName: mem-" << m_node->GetId());
++    m_memDev->SetReadRespCallback([this](uint64_t req_id, Ptr<Packet> data) {
++        auto it = m_requestContexts.find(req_id);
++        if (it != m_requestContexts.end()) {
++            NS_LOG_DEBUG("Received READ_RESP: req_id=" << req_id << ", data size=" << data->GetSize());
++            // 将 data 写入原始 packet
++            Ptr<Packet> originalPacket = it->second.packet;
++            if(data->GetSize() == it->second.size) {
++                originalPacket->AddAtEnd(data); // 添加响应数据
++            } else {
++                NS_LOG_WARN("READ_RESP data size mismatch: expected=" << it->second.size << ", received=" << data->GetSize());
++            }
++            // 调用回调
++            it->second.callback(originalPacket);
++            m_requestContexts.erase(it);
++        } else {
++            NS_LOG_WARN("Received READ_RESP for unknown req_id=" << req_id);
++        }
++    });
++    m_memDev->SetWriteRespCallback([this](uint64_t req_id) {
++        auto it = m_requestContexts.find(req_id);
++        if (it != m_requestContexts.end()) {
++            NS_LOG_DEBUG("Received WRITE_RESP: req_id=" << req_id);
++            it->second.callback(it->second.packet);
++            m_requestContexts.erase(it);
++        } else {
++            NS_LOG_WARN("Received WRITE_RESP for unknown req_id=" << req_id);
++        }
++    });
++
++    // 如果m_useUbsimUpperDev为false，表示未启用上游/下游组件模式，采用现有dev的直接转发逻辑
++    if (!m_useUbsimUpperDev) {
++        m_memDev->SetReadReqCallback([this](uint16_t srcId, uint16_t dstId, uint64_t req_id, uint64_t addr, uint16_t len) {
++            uint32_t currentId = ++m_taskId;
++            m_taskIdForRequest[currentId] = RequestInfo{UbMemOperationType::LOAD, req_id, addr, len, static_cast<uint32_t>(srcId), static_cast<uint32_t>(dstId), false};
++            Ptr<UbController> ubCtrl = m_node->GetObject<UbController>();
++            Ptr<UbFunction> ubFunc = ubCtrl->GetUbFunction();
++
++            uint32_t srcNodeId = m_node->GetId();
++            uint32_t destNodeId = dstId;
++            uint32_t threadId  = 0;
++            NS_LOG_DEBUG("[LOAD Task Received] node[" << m_node->GetId() << "] Different source and destination, use ub transfer. taskid=" << currentId
++                            << ", src=" << srcNodeId
++                            << ", dest=" << destNodeId
++                            << ", addr=0x" << std::hex << std::uppercase << addr << std::dec);
++            NS_LOG_DEBUG("HostDev received READ_REQ: req_id=" << req_id << " unique_task_id=" << currentId << ", addr=" << addr << " src=" << srcNodeId << " dest=" << destNodeId << ", len=" << len);
++            ubFunc->PushLdstTask(srcNodeId, destNodeId, len, addr, currentId, UbMemOperationType::LOAD, threadId);
++        });
++        m_memDev->SetWriteReqCallback([this](uint16_t srcId, uint16_t dstId, uint64_t req_id, uint64_t addr, Ptr<Packet> data, bool posted) {
++            uint32_t currentId = ++m_taskId;
++            uint32_t srcNodeId = m_node->GetId();
++            uint32_t destNodeId = dstId;
++            m_taskIdForRequest[currentId] = RequestInfo{UbMemOperationType::STORE, req_id, addr, static_cast<uint16_t>(data->GetSize()), srcNodeId, destNodeId, posted};
++            Ptr<UbController> ubCtrl = m_node->GetObject<UbController>();
++            Ptr<UbFunction> ubFunc = ubCtrl->GetUbFunction();
++
++            uint32_t threadId  = 0;
++            NS_LOG_DEBUG("[STORE Task Received] node[" << m_node->GetId() << "] Different source and destination, use ub transfer. taskid=" << currentId
++                            << ", src=" << srcNodeId 
++                            << ", dest=" << destNodeId
++                            << ", addr=0x" << std::hex << std::uppercase << addr << std::dec
++                            << ", posted=" << posted);
++            NS_LOG_DEBUG("HostDev received WRITE_REQ: req_id=" << req_id << " unique_task_id=" << currentId << ", addr=" << addr << " src=" << srcNodeId << " dest=" << destNodeId << ", data size=" << data->GetSize() << ", posted=" << posted);
++            ubFunc->PushLdstTask(srcNodeId, destNodeId, data->GetSize(), addr, currentId,
++                                 UbMemOperationType::STORE, threadId, data);
++        });
++        // 同时m_upperDev配置为自身，通过自身的mem_port返回消息
++        m_upperDev = m_memDev;
++    }
++
++    NS_LOG_DEBUG("start m_memDev->init mem-" << m_node->GetId());
++    return m_memDev->init("mem-" + std::to_string(m_node->GetId()));
++}
++
++bool UbMemoryManager::InitializeUbsimUpperDev_()
++{
++    m_upperDev = CreateObject<ubsim::UbsimMemDev>();
++    // 规定前面的 0.....GetId()-1 端口用来 mem 端口，GetId()........2GetId()-1 用来上游（gem5）端口 
++    NS_LOG_DEBUG("Initializing UbsimUpperDev with PortName: mem-" << m_deviceNodes + m_node->GetId());
++
++    m_upperDev->SetReadReqCallback([this](uint16_t srcId, uint16_t dstId, uint64_t req_id, uint64_t addr, uint16_t len) {
++        uint32_t currentId = ++m_taskId;
++        uint32_t srcNodeId = m_node->GetId();
++        uint32_t destNodeId = dstId;
++        m_taskIdForRequest[currentId] = RequestInfo{UbMemOperationType::LOAD, req_id, addr, len, srcNodeId, destNodeId, false};
++        Ptr<UbController> ubCtrl = m_node->GetObject<UbController>();
++        Ptr<UbFunction> ubFunc = ubCtrl->GetUbFunction();
++
++        uint32_t threadId  = 0;
++        if (srcNodeId == destNodeId) {
++            // 相同的src和dest，需要走本地内存。
++            NS_LOG_DEBUG("[LOAD Task Received] node[" << m_node->GetId() << "] Same source and destination, use local memory. taskid=" << currentId
++                            << ", src=" << srcNodeId 
++                            << ", dest=" << destNodeId 
++                            << ", addr=0x" << std::hex << std::uppercase << addr << std::dec);
++            Ptr<Packet> p = GenLocalPacket(srcNodeId, destNodeId, len, addr, currentId, UbMemOperationType::LOAD, threadId);
++            ProcessMemorySegment(len, static_cast<uint8_t>(TaOpcode::TA_OPCODE_READ), addr, srcNodeId, destNodeId, p, MakeCallback(&UbMemoryManager::HandleLocalTaskCompletion, this));
++            return;
++        } else {
++            NS_LOG_DEBUG("[LOAD Task Received] node[" << m_node->GetId() << "] Different source and destination, use ub transfer. taskid=" << currentId
++                            << ", src=" << srcNodeId
++                            << ", dest=" << destNodeId
++                            << ", addr=0x" << std::hex << std::uppercase << addr << std::dec);
++        }
++        NS_LOG_DEBUG("HostDev received READ_REQ: req_id=" << req_id << " unique_task_id=" << currentId << ", addr=" << addr << " src=" << srcNodeId << " dest=" << destNodeId << ", len=" << len);
++        ubFunc->PushLdstTask(srcNodeId, destNodeId, len, addr, currentId, UbMemOperationType::LOAD, threadId);
++    });
++
++    m_upperDev->SetWriteReqCallback([this](uint16_t srcId, uint16_t dstId, uint64_t req_id, uint64_t addr, Ptr<Packet> data, bool posted) {
++        uint32_t currentId = ++m_taskId;
++        uint32_t srcNodeId = m_node->GetId();
++        uint32_t destNodeId = dstId;
++        m_taskIdForRequest[currentId] = RequestInfo{UbMemOperationType::STORE, req_id, addr, static_cast<uint16_t>(data->GetSize()), srcNodeId, destNodeId, posted};
++        Ptr<UbController> ubCtrl = m_node->GetObject<UbController>();
++        Ptr<UbFunction> ubFunc = ubCtrl->GetUbFunction();
++
++        uint32_t threadId  = 0;
++        if (srcNodeId == destNodeId) {
++            NS_LOG_DEBUG("[STORE Task Received] node[" << m_node->GetId() << "] Same source and destination, use local ramulator. taskid=" << currentId
++                            << ", src=" << srcNodeId 
++                            << ", dest=" << destNodeId
++                            << ", addr=0x" << std::hex << std::uppercase << addr << std::dec
++                            << ", posted=" << posted);
++            Ptr<Packet> p = GenLocalPacket(srcNodeId, destNodeId, data->GetSize(), addr, currentId, UbMemOperationType::STORE, threadId);
++            ProcessMemorySegment(data->GetSize(), static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE), addr,
++                                 srcNodeId, destNodeId, p,
++                                 MakeCallback(&UbMemoryManager::HandleLocalTaskCompletion, this), data);
++            return;
++        } else {
++            NS_LOG_DEBUG("[STORE Task Received] node[" << m_node->GetId() << "] Different source and destination, use ub transfer. taskid=" << currentId
++                            << ", src=" << srcNodeId 
++                            << ", dest=" << destNodeId
++                            << ", addr=0x" << std::hex << std::uppercase << addr << std::dec
++                            << ", posted=" << posted);
++        }
++        NS_LOG_DEBUG("HostDev received WRITE_REQ: req_id=" << req_id << " unique_task_id=" << currentId << ", addr=" << addr << " src=" << srcNodeId << " dest=" << destNodeId << ", data size=" << data->GetSize() << ", posted=" << posted);
++        ubFunc->PushLdstTask(srcNodeId, destNodeId, data->GetSize(), addr, currentId,
++                             UbMemOperationType::STORE, threadId, data);
++    });
++    return m_upperDev->init("mem-" + std::to_string(m_deviceNodes + m_node->GetId()));
++}
++
++Ptr<Packet> UbMemoryManager::GenLocalPacket(uint32_t src, uint32_t dest, uint32_t size, uint64_t address, uint32_t taskId,
++                            UbMemOperationType type, uint32_t threadId) {
++    Ptr<UbController> ubCtrl = m_node->GetObject<UbController>();
++    Ptr<UbFunction> ubFunc = ubCtrl->GetUbFunction();
++    Ptr<UbApiLdst> ubApiLdst = ubFunc->GetUbLdst();
++    Ptr<UbApiLdstThread> ubApiLdstThread = ubApiLdst->GetUbLdstThreadByThreadId(threadId);
++
++    UintegerValue val;
++    ubApiLdst->GetAttribute("StoreRequestSize", val);
++    uint32_t storeReqSize = val.Get();
++    ubApiLdst->GetAttribute("LoadResponseSize", val);
++    uint32_t loadRspSize = val.Get();
++
++    Ptr<UbMemTask> ubMemTask = CreateObject<UbMemTask>();
++    ubMemTask->SetSrc(src);
++    ubMemTask->SetDest(dest);
++    if (type == UbMemOperationType::STORE) {
++        ubMemTask->SetSize(size, storeReqSize);
++    } else if (type == UbMemOperationType::LOAD) {
++        ubMemTask->SetSize(size, loadRspSize);
++    } else {
++        NS_ASSERT_MSG(0, "task type is wrong");
++    }
++    ubMemTask->SetAddress(address);
++    ubMemTask->SetMemTaskId(taskId);
++    ubMemTask->SetType(type);
++
++
++    uint64_t payloadSize = ubMemTask->GetBytesLeft();
++
++    Ptr<Packet> p = ubApiLdstThread->GenDataPacket(ubMemTask, payloadSize, 0);
++    return p;
++}
++
++
++void UbMemoryManager::HandleLocalTaskCompletion(Ptr<Packet> packet) {
++    UbDatalinkPacketHeader linkPacketHeader;
++    UbCna16NetworkHeader memHeader;
++    UbCompactAckTransactionHeader caTaHeader;
++    packet->RemoveHeader(linkPacketHeader);
++    packet->RemoveHeader(memHeader);
++    packet->RemoveHeader(caTaHeader);
++
++    uint32_t taskId = caTaHeader.GetIniTaSsn();
++    NS_LOG_DEBUG(this << " Local ramulator task complete, taskId=" << taskId << " caTaHeader: " << caTaHeader);
++
++    Ptr<Packet> readData = packet->Copy();
++    HandleTaskCompletionWithData(taskId, readData);
++}
++
++void UbMemoryManager::HandleTaskCompletion(uint32_t taskId) {
++    HandleTaskCompletionWithData(taskId, nullptr);
++}
++
++void UbMemoryManager::HandleTaskCompletionWithData(uint32_t taskId, Ptr<Packet> readData) {
++
++    RequestInfo reqInfo;
++    auto it = m_taskIdForRequest.find(taskId);
++    if (it != m_taskIdForRequest.end()) {
++        reqInfo = it->second;
++        m_taskIdForRequest.erase(it);
++    } else {
++        NS_LOG_ERROR("Unexpected TaskID received: " << taskId << ". Request may have timed out or is invalid.");
++        return;
++    }
++    
++    string logPrefix = "";
++    if(reqInfo.op_type == UbMemOperationType::STORE) {
++        logPrefix = "[STORE Task Complete] ";
++    } else {
++        logPrefix = "[LOAD Task Complete] ";
++    }
++
++    if (reqInfo.posted) {
++        // 不回发响应
++        NS_LOG_INFO(logPrefix << "node[" << m_node->GetId() << "] " << "UbApiLdst completed taskid=" << taskId 
++                    << " reqId=" << reqInfo.req_id << ", sending response is skipped");
++        return;
++    }
++    // 当UbApiLdst完成一个内存任务时，调用hostDev发送响应
++    NS_LOG_INFO(logPrefix << "node[" << m_node->GetId() << "] " << "UbApiLdst completed taskid=" << taskId 
++                    << " reqId=" << reqInfo.req_id << ", sending response via HostDev");
++    // 这里可以根据taskId查找相关信息并发送响应
++    // For simplicity, we just log it here.
++    
++    if(reqInfo.op_type == UbMemOperationType::STORE) {
++        uint64_t req_id = reqInfo.req_id;
++        // 发送响应时，src和dst互换
++        bool ok = m_upperDev->SendWriteResp(req_id, static_cast<uint16_t>(reqInfo.dst), static_cast<uint16_t>(reqInfo.src));
++        if (!ok) {
++            NS_LOG_WARN("HostDev busy, failed to send WRITE_RESP for taskId=" << taskId);
++        } else {
++            NS_LOG_DEBUG("Sent WRITE_RESP for taskId=" << taskId << " reqId=" << reqInfo.req_id << " src=" << reqInfo.dst << " dst=" << reqInfo.src);
++        }
++    } else if (reqInfo.op_type == UbMemOperationType::LOAD) {
++        uint64_t req_id = reqInfo.req_id;
++        Ptr<Packet> data = readData ? readData->Copy() : Create<Packet>(reqInfo.len);
++        if (data->GetSize() > reqInfo.len) {
++            data = data->CreateFragment(data->GetSize() - reqInfo.len, reqInfo.len);
++        }
++        // 发送响应时，src和dst互换
++        bool ok = m_upperDev->SendReadResp(req_id, static_cast<uint16_t>(reqInfo.dst), static_cast<uint16_t>(reqInfo.src), data);
++        if (!ok) {
++            NS_LOG_WARN("HostDev busy, failed to send READ_RESP for taskId=" << taskId);
++        } else {
++            NS_LOG_DEBUG("Sent READ_RESP for taskId=" << taskId << " reqId=" << reqInfo.req_id << " src=" << reqInfo.dst << " dst=" << reqInfo.src << ", data size=" << data->GetSize());
++        }
++    } else {
++        NS_LOG_WARN("Unknown UbMemOperationType");
++    }
++}
++
++void UbMemoryManager::ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t virtualAddress, uint32_t src, uint32_t dst,
++                                           Ptr<Packet> packet, Callback<void, Ptr<Packet>> callback,
++                                           Ptr<Packet> writePayload)
++{
++
++    if(!m_initializedUbsimMemDev || !m_useUbsimMemDev){
++        // Schedule内存处理，传递回调函数
++        Simulator::Schedule(m_processingDelay,
++                        &UbMemoryManager::HandleMemoryProcessing,
++                        this, size, packet, callback);
++
++        NS_LOG_DEBUG("Memory processing fixed latency scheduled: Packet: " << packet->GetUid() << ", size: " << size
++                    <<" address: " << virtualAddress << " delay: " << m_processingDelay.GetNanoSeconds() << "ns");
++        return;
++    }
++
++    // 使用ubsim memdev处理内存请求
++    uint64_t req_id = packet->GetUid(); // 使用packet的uid作为请求唯一ID
++    RequestContext context;
++    context.address = virtualAddress;
++    context.type = type;
++    context.size = size;
++    context.src = src;
++    context.dst = dst;
++    context.packet = packet;
++    context.writePayload = writePayload ? writePayload->Copy() : nullptr;
++    context.callback = callback;
++    m_requestContexts[req_id] = context;
++
++
++    ProcessPendingRequests_();
++    
++    if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_READ)) { // 读请求
++        bool ok = m_memDev->SendReadReq(req_id, static_cast<uint16_t>(src), static_cast<uint16_t>(dst), virtualAddress, size);
++        if (!ok) {
++            NS_LOG_WARN("MemDev busy, queuing READ_REQ: req_id=" << req_id);
++            m_pendingRequests.push(req_id);
++        } else {
++            NS_LOG_DEBUG("Sending READ_REQ: req_id=" << req_id << ", src=" << src << ", dst=" << dst << ", size=" << size << ", address=" << virtualAddress);
++        }
++    } else if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE)) { // 写请求
++        Ptr<Packet> payload = context.writePayload ? context.writePayload : packet;
++        bool ok = m_memDev->SendWriteReq(req_id, static_cast<uint16_t>(src), static_cast<uint16_t>(dst), virtualAddress, payload, false);
++        if (!ok) {
++            NS_LOG_WARN("MemDev busy, queuing WRITE_REQ: req_id=" << req_id);
++            m_pendingRequests.push(req_id);
++        } else {
++            NS_LOG_DEBUG("Sending WRITE_REQ: req_id=" << req_id << ", src=" << src << ", dst=" << dst << ", size=" << size << ", address=" << virtualAddress);
++        }
++    } else {
++        NS_LOG_ERROR("Unknown memory request type: " << static_cast<uint32_t>(type));
++    }
++
++}
++
++
++void UbMemoryManager::ProcessPendingRequests_()
++{
++    while (!m_pendingRequests.empty()) {
++        uint64_t req_id = m_pendingRequests.front();
++        auto it = m_requestContexts.find(req_id);
++        if (it == m_requestContexts.end()) {
++            NS_LOG_WARN("Pending request context not found: req_id=" << req_id);
++            m_pendingRequests.pop();
++            continue;
++        }
++        RequestContext& context = it->second;
++        bool sent = false;
++        if (context.type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_READ)) {
++            sent = m_memDev->SendReadReq(req_id, static_cast<uint16_t>(context.src), static_cast<uint16_t>(context.dst), context.address, context.size);
++        } else if (context.type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE)) {
++            Ptr<Packet> payload = context.writePayload ? context.writePayload : context.packet;
++            sent = m_memDev->SendWriteReq(req_id, static_cast<uint16_t>(context.src), static_cast<uint16_t>(context.dst), context.address, payload, false);
++        }
++        if (sent) {
++            NS_LOG_DEBUG("Sent pending request: req_id=" << req_id);
++            m_pendingRequests.pop();
++        } else {
++            // Still busy, exit the loop
++            break;
++        }
++    }
++
++    // Schedule the processing of pending requests again if there are still pending requests
++    if (!m_pendingRequests.empty()) {
++        Simulator::Schedule(MicroSeconds(1), &UbMemoryManager::ProcessPendingRequests_, this);
++    }   
++}
++
++void UbMemoryManager::ProcessWqeMemorySegment(Ptr<UbWqeSegment> segment, Callback<void, Ptr<UbWqeSegment>> callback)
++{
++    NS_LOG_FUNCTION(this);
++
++    // Schedule内存处理，传递回调函数
++    Simulator::Schedule(m_processingDelay,
++                       &UbMemoryManager::HandleWqeMemoryProcessing,
++                       this, segment, callback);
++
++    NS_LOG_DEBUG("Memory processing scheduled segment: " <<
++                 " delay: " << m_processingDelay.GetNanoSeconds() << "ns");
++}
++
++void UbMemoryManager::HandleMemoryProcessing(uint32_t size, Ptr<Packet> packet, Callback<void, Ptr<Packet>> callback)
++{
++    NS_LOG_FUNCTION(this << size);
++
++    // 向packet写入指定大小的数据
++    NS_LOG_DEBUG("Memory processing completed: Packet: " << packet->GetUid() << ", size: " << size);
++
++    // 回调传入的函数
++    if (!callback.IsNull())
++    {
++        callback(packet);
++    }
++}
++
++void UbMemoryManager::HandleWqeMemoryProcessing(Ptr<UbWqeSegment> segment, Callback<void, Ptr<UbWqeSegment>> callback)
++{
++    NS_LOG_FUNCTION(this);
++
++    // 向packet写入指定大小的数据
++    NS_LOG_DEBUG("Memory processing segment completed.");
++
++    // 回调传入的函数
++    if (!callback.IsNull())
++    {
++        callback(segment);
++    }
++}
++
++void UbMemoryManager::SetProcessingDelay(Time delay)
++{
++    m_processingDelay = delay;
++}
++
++void UbMemoryManager::DoDispose()
++{
++    NS_LOG_FUNCTION(this);
++    Object::DoDispose();
++}
++
++} // namespace ns3
+diff --git a/src/unified-bus/model/protocol/ub-memory-manager.h b/src/unified-bus/model/protocol/ub-memory-manager.h
+new file mode 100644
+index 0000000..f4fd593
+--- /dev/null
++++ b/src/unified-bus/model/protocol/ub-memory-manager.h
+@@ -0,0 +1,112 @@
++#ifndef UB_MEMORY_H
++#define UB_MEMORY_H
++#include "ns3/object.h"
++#include "ns3/log.h"
++#include "ns3/packet.h"
++#include "ns3/nstime.h"
++#include "ns3/ub-datatype.h"
++#include "ns3/node.h"
++#include "ns3/ubsim-memdev.h"
++
++typedef uint64_t Addr;
++
++namespace ns3 {
++
++    class UbMemoryManager : public Object {
++    public:
++
++        UbMemoryManager();
++        virtual ~UbMemoryManager();
++        static TypeId GetTypeId(void);
++
++        void SetNode(Ptr<Node> node);
++
++        void SetDeviceNodeNum(int deviceNodes) {m_deviceNodes = deviceNodes;};
++
++        void ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t virtualAddress, uint32_t src, uint32_t dst,
++                                  Ptr<Packet> packet, Callback<void, Ptr<Packet>> callback,
++                                  Ptr<Packet> writePayload = nullptr);
++
++        void ProcessWqeMemorySegment(Ptr<UbWqeSegment> segment, Callback<void, Ptr<UbWqeSegment>> callback);
++
++        // 设置内存处理延迟
++        void SetProcessingDelay(Time delay);
++
++    protected:
++        virtual void DoInitialize(void) override;
++        virtual void DoDispose(void) override;
++
++    private:
++        // 处理内存并回调
++        void HandleMemoryProcessing(uint32_t size,  Ptr<Packet> packet, Callback<void, Ptr<Packet>> callback);
++
++        void HandleWqeMemoryProcessing(Ptr<UbWqeSegment> segment, Callback<void, Ptr<UbWqeSegment>> callback);
++
++        Time m_processingDelay;  // 内存处理延迟;
++
++        Ptr<Node> m_node; 
++        int m_deviceNodes;
++        // ===== ubsim adapter 相关 ====== //
++
++        bool m_useUbsimMemDev = false;
++        Ptr<ubsim::UbsimMemDev> m_memDev;
++        bool m_initializedUbsimMemDev = false;
++        bool InitializeUbsimMemDev_();
++
++        // pending队列部分，用于背压处理
++        struct RequestContext {
++            Addr address;
++            uint8_t type;
++            uint32_t size;
++            uint32_t src;
++            uint32_t dst;
++            Ptr<Packet> packet;
++            Ptr<Packet> writePayload;
++            Callback<void, Ptr<Packet>> callback;
++        };
++
++        // 内存请求包唯一表示符和具体信息的对应关系
++        std::unordered_map<uint64_t, RequestContext> m_requestContexts;
++
++        std::queue<uint64_t> m_pendingRequests;
++        void ProcessPendingRequests_();
++
++
++        // ======== 上游链接相关（如gem5）========
++        Ptr<ubsim::UbsimMemDev> m_upperDev;
++        bool m_useUbsimUpperDev = false;
++        bool InitializeUbsimUpperDev_();
++
++        // 上游来的请求中 req_id 可能来自不同的主机且req_id相同，因此需要为每一个请求赋予一个唯一的ID
++
++        static std::atomic<uint32_t> m_taskId;
++
++        struct RequestInfo
++        {
++            UbMemOperationType op_type = UbMemOperationType::STORE;
++            uint64_t req_id = 0;
++            uint64_t addr = 0;
++            uint16_t len  = 0;
++            uint32_t src = 0;
++            uint32_t dst = 0;
++            bool posted = false;
++        };
++        // 任务唯一ID和请求信息映射表
++        std::unordered_map<uint64_t, RequestInfo> m_taskIdForRequest;
++
++
++        // 生成本地内存请求的报文
++        Ptr<Packet> GenLocalPacket(uint32_t src, uint32_t dest, uint32_t size, uint64_t address, uint32_t taskId,
++                            UbMemOperationType type, uint32_t threadId);
++
++        // 处理内存语义任务完成的逻辑，该逻辑中会向GEM5回发报文
++        void HandleTaskCompletion(uint32_t taskId);
++        void HandleTaskCompletionWithData(uint32_t taskId, Ptr<Packet> readData);
++
++        // 处理本地内存语义任务完成的逻辑，该逻辑为本地ramulator访问，不会产生网络请求
++        void HandleLocalTaskCompletion(Ptr<Packet> packet);
++
++    };
++}
++
++#endif

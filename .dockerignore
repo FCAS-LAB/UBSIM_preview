@@ -1,0 +1,11 @@
+# .dockerignore
+**/*.o
+**/*.a
+**/*.pyc
+build/
+bin/
+sims/gem5/
+sims/ns-3-ub/
+sims/ramulator2/
+*.tar.gz
+*.zip

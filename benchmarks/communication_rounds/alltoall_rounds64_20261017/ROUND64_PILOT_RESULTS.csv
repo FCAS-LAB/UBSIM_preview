@@ -1,0 +1,4 @@
+benchmark,rounds,hosts,UBSIM_wall_s,SST_wall_s,UBSIM_valid,SST_valid,records_per_rank,total_records,total_doorbells,SST_flushes,UBSIM_note
+alltoall,64,2,2.979914680,6.577,True,True,64,128,128,256,"corrected alias-fix regression"
+alltoall,64,4,10.815580785,10.501,True,True,192,768,768,1536,"corrected alias-fix regression"
+alltoall,64,8,38.003718927,22.618,True,True,448,3584,3584,7168,"median of 3 corrected runs; event alias moved to 0x74000000"

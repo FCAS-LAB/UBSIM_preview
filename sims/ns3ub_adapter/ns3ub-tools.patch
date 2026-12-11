@@ -1,0 +1,617 @@
+diff --git a/traffic_maker/algorithms/algos.py b/traffic_maker/algorithms/algos.py
+index facaf26..190017a 100644
+--- a/traffic_maker/algorithms/algos.py
++++ b/traffic_maker/algorithms/algos.py
+@@ -1,5 +1,6 @@
+ import math
+ from typing import List, Tuple
++from typing import Union, Optional
+ 
+ from .all_reduce.ring import build_ar_ring_schedule
+ from .all_reduce.nhr import build_nhr_schedule
+@@ -12,10 +13,10 @@ LogicCommPair = Tuple[int, int, int]
+ LogicCommPairsByPhase = List[List[LogicCommPair]]
+ 
+ 
+-AVAILABLE_ALGOS = ["ar_ring", "ar_nhr", "ar_rhd", "a2a_pairwise", "a2a_scatter"]
++AVAILABLE_ALGOS = ["ar_ring", "ar_nhr", "ar_rhd", "a2a_pairwise", "a2a_scatter", "rs", "ag"]
+ 
+ 
+-def print_logic_comm_pairs_by_phase(logic_comm_pairs: LogicCommPairsByPhase, *, title: str | None = None) -> None:
++def print_logic_comm_pairs_by_phase(logic_comm_pairs: LogicCommPairsByPhase, *, title: Union[str, None] = None) -> None:
+     """Print per-phase (sender, receiver, bytes) pairs and traffic volume."""
+     if title:
+         print(title)
+@@ -44,9 +45,9 @@ def schedule_to_logic_comm_pairs(schedule: Schedule) -> LogicCommPairsByPhase:
+     return result
+ 
+ 
+-def generate_ar_ring_logic_comm_pairs(n_comm_size: int, n_byte: int) -> LogicCommPairsByPhase:
++def generate_ar_ring_logic_comm_pairs(n_comm_size: int, n_byte: int, comm: str) -> LogicCommPairsByPhase:
+     """Ring AllReduce schedule (logical ranks) - delegates to ring.py."""
+-    schedule = build_ar_ring_schedule(int(n_comm_size), int(n_byte))
++    schedule = build_ar_ring_schedule(int(n_comm_size), int(n_byte), comm)
+     return schedule_to_logic_comm_pairs(schedule)
+ 
+ 
+@@ -98,7 +99,7 @@ def generate_logic_comm_pairs(*, algo: str, comm_size: int, comm_bytes: int, sca
+         raise ValueError(f"Unsupported algo: {algo}. Supported: {AVAILABLE_ALGOS}")
+ 
+     if algo == "ar_ring":
+-        return generate_ar_ring_logic_comm_pairs(comm_size, comm_bytes)
++        return generate_ar_ring_logic_comm_pairs(comm_size, comm_bytes, algo)
+     if algo == "a2a_pairwise":
+         return generate_a2a_pairwise_logic_comm_pairs(comm_size, comm_bytes)
+     if algo == "a2a_scatter":
+@@ -109,6 +110,10 @@ def generate_logic_comm_pairs(*, algo: str, comm_size: int, comm_bytes: int, sca
+         return generate_ar_NHR_logic_comm_pairs(comm_size, comm_bytes)
+     if algo == "ar_rhd":
+         return generate_ar_RHD_logic_comm_pairs(comm_size, comm_bytes)
++    if algo == "rs":
++        return generate_ar_ring_logic_comm_pairs(comm_size, comm_bytes, algo)
++    if algo == "ag":
++        return generate_ar_ring_logic_comm_pairs(comm_size, comm_bytes, algo)
+ 
+     raise ValueError(f"Unsupported algo: {algo}")
+ 
+diff --git a/traffic_maker/algorithms/all_reduce/ring.py b/traffic_maker/algorithms/all_reduce/ring.py
+index 72f91c4..1b2e6fd 100644
+--- a/traffic_maker/algorithms/all_reduce/ring.py
++++ b/traffic_maker/algorithms/all_reduce/ring.py
+@@ -6,7 +6,7 @@ from ..schedule import Phase, RankOp, Schedule, pretty_print_schedule
+ from .nhr import hccl_calc_slices
+ 
+ 
+-def build_ar_ring_schedule(rank_size: int, total_bytes: int) -> Schedule:
++def build_ar_ring_schedule(rank_size: int, total_bytes: int, comm: str) -> Schedule:
+     """Mimic HCCL Ring AllReduce = ReduceScatterRing + AllGatherRing.
+ 
+     Reference slice indices:
+@@ -24,74 +24,76 @@ def build_ar_ring_schedule(rank_size: int, total_bytes: int) -> Schedule:
+     phase_id = 0
+ 
+     # ReduceScatter (rank_size - 1 phases)
+-    for step in range(rank_size - 1):
+-        rank_ops: List[RankOp] = []
+-        for r in range(rank_size):
+-            send_to = (r + 1) % rank_size
+-            recv_from = (r - 1 + rank_size) % rank_size
+-
+-            tx_block = (r - 1 - step + rank_size) % rank_size
+-            rx_block = (r - 2 - step + rank_size) % rank_size
+-
+-            rank_ops.append(
+-                RankOp(
+-                    rank=r,
+-                    send_to=send_to,
+-                    recv_from=recv_from,
+-                    tx_blocks=[tx_block],
+-                    rx_blocks=[rx_block],
+-                    tx_bytes=int(block_sizes[tx_block]),
+-                    rx_bytes=int(block_sizes[rx_block]),
++    if comm in ["ar_ring", "rs"]:
++        for step in range(rank_size - 1):
++            rank_ops: List[RankOp] = []
++            for r in range(rank_size):
++                send_to = (r + 1) % rank_size
++                recv_from = (r - 1 + rank_size) % rank_size
++
++                tx_block = (r - 1 - step + rank_size) % rank_size
++                rx_block = (r - 2 - step + rank_size) % rank_size
++
++                rank_ops.append(
++                    RankOp(
++                        rank=r,
++                        send_to=send_to,
++                        recv_from=recv_from,
++                        tx_blocks=[tx_block],
++                        rx_blocks=[rx_block],
++                        tx_bytes=int(block_sizes[tx_block]),
++                        rx_bytes=int(block_sizes[rx_block]),
++                    )
+                 )
+-            )
+ 
+-        phases.append(
+-            Phase(
+-                phase=phase_id,
+-                stage="ReduceScatter",
+-                step=step,
+-                delta_rank=1,
+-                n_blocks=1,
+-                delta_block_index=1,
+-                rank_ops=rank_ops,
++            phases.append(
++                Phase(
++                    phase=phase_id,
++                    stage="ReduceScatter",
++                    step=step,
++                    delta_rank=1,
++                    n_blocks=1,
++                    delta_block_index=1,
++                    rank_ops=rank_ops,
++                )
+             )
+-        )
+-        phase_id += 1
++            phase_id += 1
+ 
+     # AllGather (rank_size - 1 phases)
+-    for step in range(rank_size - 1):
+-        rank_ops = []
+-        for r in range(rank_size):
+-            send_to = (r + 1) % rank_size
+-            recv_from = (r - 1 + rank_size) % rank_size
+-
+-            tx_block = (r + step) % rank_size
+-            rx_block = (r + 1 + step) % rank_size
+-
+-            rank_ops.append(
+-                RankOp(
+-                    rank=r,
+-                    send_to=send_to,
+-                    recv_from=recv_from,
+-                    tx_blocks=[tx_block],
+-                    rx_blocks=[rx_block],
+-                    tx_bytes=int(block_sizes[tx_block]),
+-                    rx_bytes=int(block_sizes[rx_block]),
++    if comm in ["ar_ring", "ag"]:
++        for step in range(rank_size - 1):
++            rank_ops = []
++            for r in range(rank_size):
++                send_to = (r + 1) % rank_size
++                recv_from = (r - 1 + rank_size) % rank_size
++
++                tx_block = (r + step) % rank_size
++                rx_block = (r + 1 + step) % rank_size
++
++                rank_ops.append(
++                    RankOp(
++                        rank=r,
++                        send_to=send_to,
++                        recv_from=recv_from,
++                        tx_blocks=[tx_block],
++                        rx_blocks=[rx_block],
++                        tx_bytes=int(block_sizes[tx_block]),
++                        rx_bytes=int(block_sizes[rx_block]),
++                    )
+                 )
+-            )
+ 
+-        phases.append(
+-            Phase(
+-                phase=phase_id,
+-                stage="AllGather",
+-                step=step,
+-                delta_rank=1,
+-                n_blocks=1,
+-                delta_block_index=1,
+-                rank_ops=rank_ops,
++            phases.append(
++                Phase(
++                    phase=phase_id,
++                    stage="AllGather",
++                    step=step,
++                    delta_rank=1,
++                    n_blocks=1,
++                    delta_block_index=1,
++                    rank_ops=rank_ops,
++                )
+             )
+-        )
+-        phase_id += 1
++            phase_id += 1
+ 
+     return Schedule(
+         algo="ar_ring",
+diff --git a/traffic_maker/build_traffic.py b/traffic_maker/build_traffic.py
+index e677576..44b53d1 100644
+--- a/traffic_maker/build_traffic.py
++++ b/traffic_maker/build_traffic.py
+@@ -6,6 +6,7 @@ import csv
+ 
+ from algorithms.algos import AVAILABLE_ALGOS, generate_logic_comm_pairs
+ 
++BASE_ADDR = 0x8000_0000
+ 
+ def generate_all_rank_table(total_host, n_comm_size, rank_mapping='linear'):
+     """
+@@ -39,17 +40,18 @@ def generate_all_rank_table(total_host, n_comm_size, rank_mapping='linear'):
+     return all_rank_table
+ 
+ 
+-def write_rdma_operations(output_dir, all_rank_table, logic_comm_pairs, phase_delay_ns: int = 0):
++def write_rdma_operations(output_dir, all_rank_table, logic_comm_pairs, op_type, phase_delay_ns: int = 0):
+     """Write RDMA operations to traffic.csv."""
+-    if os.path.exists(output_dir):
+-        shutil.rmtree(output_dir)
+-    os.makedirs(output_dir)
++    # if os.path.exists(output_dir):
++    #     shutil.rmtree(output_dir)
++    # os.makedirs(output_dir)
+     
+     table = {
+         'taskId': [],
+         'sourceNode': [],
+         'destNode': [],
+         'dataSize': [],
++        'physicalAddress': [],
+         'opType': [],
+         'priority': [],
+         'delay': [],
+@@ -58,20 +60,25 @@ def write_rdma_operations(output_dir, all_rank_table, logic_comm_pairs, phase_de
+     }
+     taskId = -1
+     phaseId = -1
++    count = 0
+     for rt_id in range(len(all_rank_table)):
+         rt = all_rank_table[rt_id]
+         for phase_id_in_one_operate in range(len(logic_comm_pairs)):
+             phaseId += 1
+             for pair in logic_comm_pairs[phase_id_in_one_operate]:
+                 taskId += 1
++                count += 1
+                 send_rank = int(rt[pair[0]])
+                 recv_rank = int(rt[pair[1]])
+                 trans_byte = pair[2]
++                if int(trans_byte) == 0:
++                    continue
+                 table['taskId'].append(taskId)
+                 table['sourceNode'].append(send_rank)
+                 table['destNode'].append(recv_rank)
+                 table['dataSize'].append(int(trans_byte))
+-                table['opType'].append('URMA_WRITE')
++                table['physicalAddress'].append(hex(BASE_ADDR + count * 512))
++                table['opType'].append(op_type) # URMA_WRITE MEM_LOAD MEM_STORE
+                 table['priority'].append(7)
+                 table['delay'].append(f"{phase_delay_ns}ns")
+                 table['phaseId'].append(phaseId)
+@@ -80,7 +87,7 @@ def write_rdma_operations(output_dir, all_rank_table, logic_comm_pairs, phase_de
+     with open(output_dir + '/traffic.csv', 'w', newline='', encoding='utf-8') as f:
+         writer = csv.writer(f)
+         header = ['taskId', 'sourceNodeId', 'destNodeId', 'dataSize(Byte)',
+-                  'opType', 'priority', 'delay', 'phaseId', 'dependOnPhases']
++                  'PhysicalAddress', 'opType', 'priority', 'delay', 'phaseId', 'dependOnPhases']
+         writer.writerow(header)
+ 
+         rows = zip(
+@@ -88,6 +95,7 @@ def write_rdma_operations(output_dir, all_rank_table, logic_comm_pairs, phase_de
+             table['sourceNode'],
+             table['destNode'],
+             table['dataSize'],
++            table['physicalAddress'],
+             table['opType'],
+             table['priority'],
+             table['delay'],
+@@ -155,6 +163,9 @@ def parse_args():
+     parser.add_argument('--rank-mapping', dest='rank_mapping', type=str, default='linear',
+                         choices=['linear', 'round-robin'],
+                         help='Strategy for assigning ranks to communication domains (default: linear)')
++    parser.add_argument('--op-type', type=str, default='URMA_WRITE',
++                        choices=['URMA_WRITE', 'MEM_LOAD', 'MEM_STORE'],
++                        help='RDMA operation type (default: URMA_WRITE)')
+ 
+     return parser.parse_args()
+ 
+@@ -168,10 +179,12 @@ if __name__ == "__main__":
+     scatter_k = args.scatter_k
+     phase_delay = args.phase_delay
+     rank_mapping = args.rank_mapping
++    op_type = args.op_type
+ 
+     folder_name = f"{total_host}_{comm_size}_{comm_byte}_{algo}_d{phase_delay}_{rank_mapping}"
+     timestamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+-    output_dir = os.path.join(args.output_dir, f"{timestamp}_{folder_name}")
++    # output_dir = os.path.join(args.output_dir, f"{timestamp}_{folder_name}")
++    output_dir = args.output_dir
+ 
+     all_rank_table = generate_all_rank_table(total_host, comm_size, rank_mapping)
+     print(f"rank_table: {all_rank_table}")
+@@ -184,5 +197,5 @@ if __name__ == "__main__":
+     )
+     print(f"phases: {len(logic_comm_pairs)}")
+ 
+-    write_rdma_operations(output_dir, all_rank_table, logic_comm_pairs, phase_delay_ns=phase_delay)
++    write_rdma_operations(output_dir, all_rank_table, logic_comm_pairs, op_type, phase_delay_ns=phase_delay)
+     print(f"traffic.csv written to: {output_dir}/traffic.csv")
+\ No newline at end of file
+diff --git a/ubx_topo.py b/ubx_topo.py
+new file mode 100644
+index 0000000..2206753
+--- /dev/null
++++ b/ubx_topo.py
+@@ -0,0 +1,204 @@
++import net_sim_builder as netsim
++import networkx as nx
++import argparse
++from itertools import combinations
++import re  # 用于校验带宽格式
++
++
++# ==================== 保留原寻路函数（路由表生成需要） ====================
++def all_simple_paths(G, source, target):
++    try:
++        paths = nx.all_simple_paths(G, source, target, cutoff=2)
++    except nx.NetworkXNoPath:
++        paths = []
++    return paths
++
++def all_shortest_paths(G, source, target):
++    try:
++        paths = nx.all_shortest_paths(G, source, target)
++    except nx.NetworkXNoPath:
++        paths = []
++    return paths
++
++# ==================== 新增：带宽格式校验函数 ====================
++def validate_bandwidth(bandwidth_str):
++    """校验带宽格式（如 400Gbps、100Mbps、10Gbps）"""
++    pattern = r'^\d+(Gbps|Mbps|Kbps|bps)$'
++    if not re.match(pattern, bandwidth_str):
++        raise argparse.ArgumentTypeError(
++            f"无效的带宽格式: {bandwidth_str}，请使用如 400Gbps、100Mbps 格式"
++        )
++    return bandwidth_str
++
++if __name__ == '__main__':
++    # 初始化拓扑图对象
++    graph = netsim.NetworkSimulationGraph()
++
++    # 1. 创建参数解析器（扩展链路相关参数）
++    parser = argparse.ArgumentParser(
++        description='Network Simulation Graph - 配置交换机/主机/链路参数，生成自定义拓扑连接',
++        formatter_class=argparse.ArgumentDefaultsHelpFormatter
++    )
++    
++    # ========== 基础拓扑参数 ==========
++    parser.add_argument('-sn', '--switch-num', 
++                        type=int, 
++                        default=4,
++                        help='Total number of switches (positive integer)')
++    parser.add_argument('-spn', '--switch-port-num', 
++                        type=int, 
++                        default=16,
++                        help='Number of ports per switch (positive integer)')
++    parser.add_argument('-hps', '--host-per-switch', 
++                        type=int, 
++                        default=4,
++                        help='Number of hosts connected to each switch (positive integer)')
++    parser.add_argument('-hpn', '--host-port-num', 
++                        type=int, 
++                        default=7,
++                        help='Number of ports per host (positive integer)')
++    
++    # ========== 链路可配置参数（核心抽离） ==========
++    parser.add_argument('-bw', '--link-bandwidth', 
++                        type=validate_bandwidth,  # 自定义校验函数
++                        default='400Gbps',
++                        help='Bandwidth of all links (format: XXXGbps/XXXMbps/XXXKbps, e.g. 400Gbps)')
++    parser.add_argument('-hd', '--host-switch-delay', 
++                        type=int, 
++                        default=100,
++                        help='Delay (ns) for host-switch links (positive integer)')
++    parser.add_argument('-hhd', '--host-host-delay', 
++                        type=int, 
++                        default=50,
++                        help='Delay (ns) for host-host links (positive integer)')
++    parser.add_argument('-fd', '--forward-delay', 
++                        type=int, 
++                        default=1,
++                        help='Forward delay (ns) for host/switch nodes (positive integer)')
++    parser.add_argument('-ec', '--edge-count', 
++                        type=int, 
++                        default=1,
++                        help='Number of parallel edges for each link (positive integer)')
++    
++    # ========== 新增：传输通道优先级列表参数（整数列表） ==========
++    parser.add_argument('-pl', '--priority-list',
++                        type=int,
++                        nargs='+',  # 支持传入多个整数，自动组装成列表
++                        default=[7, 8],
++                        help='Transport channel priority list (integer list), e.g. -pl 5 6 7 8')
++
++    # 2. 解析参数并校验合法性
++    args = parser.parse_args()
++    
++    # 基础拓扑参数赋值
++    switch_num = args.switch_num
++    switch_port_num = args.switch_port_num
++    host_per_switch = args.host_per_switch
++    host_port_num = args.host_port_num
++    
++    # 链路参数赋值（抽离后的可配置参数）
++    link_bandwidth = args.link_bandwidth       # 链路带宽
++    host_switch_delay = args.host_switch_delay # 主机-交换机时延
++    host_host_delay = args.host_host_delay     # 主机-主机时延
++    forward_delay = args.forward_delay         # 节点转发时延
++    edge_count = args.edge_count               # 并行链路数
++    priority_list = args.priority_list        # 新增：优先级列表
++
++    # ========== 参数合法性校验 ==========
++    # 基础参数校验
++    if switch_num <= 0:
++        parser.error("switch-num must be a positive integer (greater than 0)")
++    if switch_port_num <= 0:
++        parser.error("switch-port-num must be a positive integer (greater than 0)")
++    if host_per_switch <= 0:
++        parser.error("host-per-switch must be a positive integer (greater than 0)")
++    if host_port_num <= 0:
++        parser.error("host-port-num must be a positive integer (greater than 0)")
++    
++    # 链路参数校验
++    if host_switch_delay <= 0:
++        parser.error("host-switch-delay must be a positive integer (greater than 0)")
++    if host_host_delay <= 0:
++        parser.error("host-host-delay must be a positive integer (greater than 0)")
++    if forward_delay <= 0:
++        parser.error("forward-delay must be a positive integer (greater than 0)")
++    if edge_count <= 0:
++        parser.error("edge-count must be a positive integer (greater than 0)")
++    
++    # 新增：优先级列表合法性校验
++    if not priority_list:
++        parser.error("priority-list cannot be empty! Please input at least one integer.")
++    for p in priority_list:
++        if p <= 0:
++            parser.error(f"Invalid priority value {p}: must be a positive integer!")
++
++    # 端口数合理性校验
++    total_host_num = switch_num * host_per_switch
++    if host_port_num < switch_num:
++        parser.error(f"host-port-num ({host_port_num}) must be ≥ switch-num ({switch_num}) (each host connects to all switches)")
++    if switch_port_num < (host_per_switch + host_per_switch * (host_per_switch - 1) // 2):
++        parser.error(f"switch-port-num ({switch_port_num}) is insufficient: each switch needs at least {host_per_switch + host_per_switch*(host_per_switch-1)//2} ports (host connection + intra-switch host pairwise connection)")
++
++    # 3. 生成节点（ID规划：主机在前，交换机在后，顺序编号）
++    host_ids = []       # 所有主机ID列表
++    switch_ids = []     # 所有交换机ID列表
++
++    # 3.1 创建主机节点（使用可配置的forward_delay）
++    for host_id in range(total_host_num):
++        graph.add_netisim_host(host_id, forward_delay=f'{forward_delay}ns')
++        host_ids.append(host_id)
++    
++    # 3.2 创建交换机节点（使用可配置的forward_delay）
++    switch_base_id = total_host_num
++    for switch_idx in range(switch_num):
++        switch_id = switch_base_id + switch_idx
++        graph.add_netisim_node(switch_id, forward_delay=f'{forward_delay}ns')
++        switch_ids.append(switch_id)
++
++    # 4. 建立拓扑连接（使用可配置的链路参数）
++    # 4.1 规则1：每个主机与所有交换机相连
++    print("=== 建立主机<->所有交换机的连接 ===")
++    for host_idx, host_id in enumerate(host_ids):
++        for sw_idx, switch_id in enumerate(switch_ids):
++            host_port = sw_idx
++            switch_port = host_idx
++            graph.add_netisim_edge(
++                host_id, switch_id, 
++                bandwidth=link_bandwidth,
++                delay=f'{host_switch_delay}ns',
++                edge_count=edge_count,
++                host_port=host_port,
++                switch_port=switch_port
++            )
++            print(f"Host {host_id} (port {host_port}) <-> Switch {switch_id} (port {switch_port}) | 带宽: {link_bandwidth}, 时延: {host_switch_delay}ns")
++
++    # 4.2 规则2：每个交换机下的主机两两相连
++    print("\n=== 建立每个交换机下主机的两两连接 ===")
++    for sw_group_idx in range(switch_num):
++        host_start = sw_group_idx * host_per_switch
++        host_end = (sw_group_idx + 1) * host_per_switch
++        current_sw_hosts = host_ids[host_start:host_end]
++        current_switch_id = switch_ids[sw_group_idx]
++        
++        host_pairs = combinations(current_sw_hosts, 2)
++        for pair_idx, (host_a, host_b) in enumerate(host_pairs):
++            host_a_port = switch_num + pair_idx
++            host_b_port = switch_num + pair_idx
++            graph.add_netisim_edge(
++                host_a, host_b, 
++                bandwidth=link_bandwidth,
++                delay=f'{host_host_delay}ns',
++                edge_count=edge_count,
++                host_a_port=host_a_port,
++                host_b_port=host_b_port
++            )
++            print(f"Switch {current_switch_id} 下的 Host {host_a} (port {host_a_port}) <-> Host {host_b} (port {host_b_port}) | 带宽: {link_bandwidth}, 时延: {host_host_delay}ns")
++
++    # 5. 生成配置文件
++    print("\n=== 生成拓扑配置文件 ===")
++    graph.build_graph_config()
++    graph.gen_route_table(path_finding_algo=all_shortest_paths, multiple_workers=4)
++    # 修改：使用参数传入的优先级列表
++    graph.config_transport_channel(priority_list=priority_list)
++    graph.write_config()
++    print("\n=== 拓扑配置文件已生成完成 ===")
+\ No newline at end of file
+diff --git a/user_topo_2layer_clos.py b/user_topo_2layer_clos.py
+index 109ba17..d657428 100644
+--- a/user_topo_2layer_clos.py
++++ b/user_topo_2layer_clos.py
+@@ -1,5 +1,6 @@
+ import net_sim_builder as netsim
+ import networkx as nx
++import argparse
+ 
+ 
+ # step4: 生成路由表
+@@ -25,8 +26,25 @@ def all_shortest_paths(G, source, target):
+ if __name__ == '__main__':
+     graph = netsim.NetworkSimulationGraph()
+ 
+-    host_num = 512
+-    leaf_sw_num = 16
++    # host_num = 512
++    # leaf_sw_num = 16
++    parser = argparse.ArgumentParser(
++        description="Network Simulation Graph - 配置主机数、页交换机数，自动计算脊交换机数，生成拓扑并配置路由表",
++        formatter_class=argparse.ArgumentDefaultsHelpFormatter
++    )
++    parser.add_argument('-hn', '--host-num', type=int, default=512, help='主机数量')
++    parser.add_argument('-lsn', '--leaf-sw-num', type=int, default=16, help='页交换机数量')
++    parser.add_argument('-delay', '--delay', type=int, default=100, help='Delay(ns)')
++    args = parser.parse_args()
++
++    if args.host_num <= 0:
++        parser.error("主机数量必须为正整数")
++    if args.leaf_sw_num <= 0:
++        parser.error("页交换机数量必须为正整数")
++    
++    host_num = args.host_num
++    leaf_sw_num = args.leaf_sw_num
++    delay = args.delay
+     spine_sw_num = host_num // leaf_sw_num
+ 
+     total_node_num = host_num + leaf_sw_num + spine_sw_num
+diff --git a/user_topo_4x4_2DFM.py b/user_topo_4x4_2DFM.py
+index b676c67..8c84bf4 100644
+--- a/user_topo_4x4_2DFM.py
++++ b/user_topo_4x4_2DFM.py
+@@ -1,6 +1,7 @@
+ import os
+ import net_sim_builder as netsim
+ import networkx as nx
++import argparse
+ 
+ 
+ def all_simple_paths(G, source, target):
+@@ -24,9 +25,20 @@ def all_shortest_paths(G, source, target):
+ if __name__ == '__main__':
+     graph = netsim.NetworkSimulationGraph()
+ 
+-    row_num = 4
+-    col_num = 4
++    # row_num = 4
++    # col_num = 4
++    parser = argparse.ArgumentParser(
++        description="Network Simulation Graph - 设置行列主机列数",
++        formatter_class=argparse.ArgumentDefaultsHelpFormatter
++    )
++    parser.add_argument('-r', '--row-num', type=int, default=4, help='Num of rows')
++    parser.add_argument('-c', '--col-num', type=int, default=4, help='Num or columns')
++    parser.add_argument('-delay', '--delay', type=int, default=100, help='Delay(ns)')
++    args = parser.parse_args()
+     
++    row_num = args.row_num
++    col_num = args.col_num
++    delay = args.delay
+     host_num = row_num * col_num
+ 
+     total_node_num = host_num
+@@ -52,12 +64,12 @@ if __name__ == '__main__':
+                 host_id = host_in_row[i]
+                 another_host_id = host_in_row[j]
+                 #! 这里没有配置单位，脚本将报错。 
+-                graph.add_netisim_edge(host_id, another_host_id, bandwidth='400Gbps', delay='10ns', edge_count=1)
++                graph.add_netisim_edge(host_id, another_host_id, bandwidth='400Gbps', delay=f'{delay}ns', edge_count=1)
+         for i in range(col_num):
+             for j in range(i + 1, col_num):
+                 host_id = host_in_col[i]
+                 another_host_id = host_in_col[j]
+-                graph.add_netisim_edge(host_id, another_host_id, bandwidth='400Gbps', delay='10ns', edge_count=1)
++                graph.add_netisim_edge(host_id, another_host_id, bandwidth='400Gbps', delay=f'{delay}ns', edge_count=1)
+    
+     # step3: 生成配置文件,build_graph_config会生成一系列中间数据,最终生成dcn2.0_config.xml文件
+     graph.build_graph_config()

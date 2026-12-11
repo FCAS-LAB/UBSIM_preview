@@ -1,0 +1,84 @@
+diff --git a/src/dram/spec.h b/src/dram/spec.h
+index 3e75728..ab32406 100644
+--- a/src/dram/spec.h
++++ b/src/dram/spec.h
+@@ -149,35 +149,35 @@ class Level : public std::vector<std::string_view> {
+ template<int N>
+ class ImplDef : public std::array<std::string_view, N> {
+   public:
+-    consteval std::string_view operator[](int i) const {
++    constexpr std::string_view operator[](int i) const {
+       if (i < N) {
+         return std::array<std::string_view, N>::operator[](i);
+       } else {
+-        throw "NON EXISTENT ID";
++        return {};
+       }
+     };
+-    consteval int operator[](std::string_view name) const {
++    constexpr int operator[](std::string_view name) const {
+       for (int i = 0; i < N; i++) {
+         if (std::array<std::string_view, N>::operator[](i) == name) {
+           return i;
+         } 
+       }
+-      throw "NON EXISTENT NAME";
++      return -1;
+     };
+ 
+     constexpr std::string_view operator()(int i) const {
+       if (i < N) {
+         return std::array<std::string_view, N>::operator[](i);
+       } else {
+-        throw "NON EXISTENT ID";
++        return {};
+       }
+     };
+     constexpr int operator()(std::string_view name) const {
+       for (int i = 0; i < N; i++) {
+         if (std::array<std::string_view, N>::operator[](i) == name) {
+           return i;
+         } 
+       }
+-      throw "NON EXISTENT NAME";
++      return -1;
+     };
+ };
+diff --git a/src/dram_controller/impl/bh_dram_controller.cpp b/src/dram_controller/impl/bh_dram_controller.cpp
+index da35149..f8bd865 100644
+--- a/src/dram_controller/impl/bh_dram_controller.cpp
++++ b/src/dram_controller/impl/bh_dram_controller.cpp
+@@ -3,6 +3,8 @@
+ #include "frontend/impl/processor/bhO3/bhllc.h"
+ #include "frontend/impl/processor/bhO3/bhO3.h"
+ 
++#include <climits>
++
+ namespace Ramulator {
+ 
+ DECLARE_DEBUG_FLAG(DBHCTRL);
+diff --git a/src/dram_controller/impl/plugin/hydra.cpp b/src/dram_controller/impl/plugin/hydra.cpp
+index 15c5d4a..4872ae4 100644
+--- a/src/dram_controller/impl/plugin/hydra.cpp
++++ b/src/dram_controller/impl/plugin/hydra.cpp
+@@ -1,6 +1,7 @@
+ #include <vector>
+ #include <unordered_map>
+ #include <limits>
++#include <climits>
+ #include <bitset>
+ #include <iomanip>
+ #include <random>
+diff --git a/src/dram_controller/impl/prac_dram_controller.cpp b/src/dram_controller/impl/prac_dram_controller.cpp
+index b92d41b..260ffae 100644
+--- a/src/dram_controller/impl/prac_dram_controller.cpp
++++ b/src/dram_controller/impl/prac_dram_controller.cpp
+@@ -5,6 +5,8 @@
+ 
+ #include "dram_controller/impl/plugin/prac/prac.h"
+ 
++#include <climits>
++
+ namespace Ramulator {
+ 
+ DECLARE_DEBUG_FLAG(DBHCTRL);

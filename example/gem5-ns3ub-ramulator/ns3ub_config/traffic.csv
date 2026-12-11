@@ -1,0 +1,5 @@
+taskId,sourceNode,destNode,dataSize(Byte),PhysicalAddress,opType,priority,delay,phaseId,dependOnPhases
+0,0,1,64,0x80036c00,MEM_LOAD,3,0ns,0,
+1,0,1,64,0x80025840,MEM_LOAD,3,0ns,1,0
+2,0,1,64,0x80010800,MEM_LOAD,3,0ns,2,1
+3,0,1,64,0x8001d240,MEM_LOAD,3,0ns,3,2
