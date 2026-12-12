@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "ns3/ub-utils.h"
-#include "ns3/ubsim-gm-gw-control.h"
+#include "ns3/ubsim-network-control.h"
 
 #include <adapter/logging/logger.h>
 #include <chrono>
@@ -120,7 +120,7 @@ int main(int argc, char* argv[])
 
     LogComponentEnable("UbMemoryManager", LOG_LEVEL_ALL);
     LogComponentEnable("UbsimMemDev", LOG_LEVEL_ALL);
-    LogComponentEnable("GmGwNetworkControlBridge", LOG_LEVEL_ALL);
+    LogComponentEnable("UbsimNetworkControlBridge", LOG_LEVEL_ALL);
 
     string configPath = "scratch/2nodes_single-tp";
     string controlEndpoint;
@@ -145,14 +145,14 @@ int main(int argc, char* argv[])
     auto sim_wall_start = std::chrono::high_resolution_clock::now();
 
     if (!controlEndpoint.empty()) {
-        auto& gmGwBridge = ns3::ubsim::GmGwNetworkControlBridge::Get();
-        if (!gmGwBridge.Bind(controlEndpoint)) {
+        auto& networkControl = ns3::ubsim::UbsimNetworkControlBridge::Get();
+        if (!networkControl.Bind(controlEndpoint)) {
             return 2;
         }
         if (controlInitialWork) {
-            gmGwBridge.MarkWorkPending();
+            networkControl.MarkWorkPending();
         }
-        gmGwBridge.Serve();
+        networkControl.Serve();
     } else {
         Simulator::Run();
     }

@@ -2,7 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
-#include "ubsim-gm-gw-control.h"
+#include "ubsim-network-control.h"
 
 #include "ubsim-memdev.h"
 
@@ -25,22 +25,22 @@ namespace {
 constexpr uint64_t kMaxControlAdvancePs = 10000;
 }
 
-NS_LOG_COMPONENT_DEFINE("GmGwNetworkControlBridge");
+NS_LOG_COMPONENT_DEFINE("UbsimNetworkControlBridge");
 
-GmGwNetworkControlBridge& GmGwNetworkControlBridge::Get()
+UbsimNetworkControlBridge& UbsimNetworkControlBridge::Get()
 {
-    static GmGwNetworkControlBridge bridge;
+    static UbsimNetworkControlBridge bridge;
     return bridge;
 }
 
-GmGwNetworkControlBridge::GmGwNetworkControlBridge() = default;
+UbsimNetworkControlBridge::UbsimNetworkControlBridge() = default;
 
-GmGwNetworkControlBridge::~GmGwNetworkControlBridge()
+UbsimNetworkControlBridge::~UbsimNetworkControlBridge()
 {
     Stop();
 }
 
-bool GmGwNetworkControlBridge::Bind(const std::string& endpoint)
+bool UbsimNetworkControlBridge::Bind(const std::string& endpoint)
 {
     if (bound_) {
         return true;
@@ -48,7 +48,7 @@ bool GmGwNetworkControlBridge::Bind(const std::string& endpoint)
 
     context_ = zmq_ctx_new();
     if (!context_) {
-        NS_LOG_ERROR("failed to create ZMQ context for GM/GW control bridge");
+        NS_LOG_ERROR("failed to create ZMQ context for UBSIM network control bridge");
         return false;
     }
 
@@ -63,7 +63,7 @@ bool GmGwNetworkControlBridge::Bind(const std::string& endpoint)
     int linger = 0;
     zmq_setsockopt(socket_, ZMQ_LINGER, &linger, sizeof(linger));
     if (zmq_bind(socket_, endpoint.c_str()) != 0) {
-        NS_LOG_ERROR("failed to bind GM/GW network endpoint " << endpoint << ": " << std::strerror(errno));
+        NS_LOG_ERROR("failed to bind UBSIM network endpoint " << endpoint << ": " << std::strerror(errno));
         zmq_close(socket_);
         zmq_ctx_term(context_);
         socket_ = nullptr;
@@ -73,14 +73,14 @@ bool GmGwNetworkControlBridge::Bind(const std::string& endpoint)
 
     bound_ = true;
     shutdown_ = false;
-    NS_LOG_INFO("GM/GW network control bridge bound at " << endpoint);
+    NS_LOG_INFO("UBSIM network control bridge bound at " << endpoint);
     return true;
 }
 
-void GmGwNetworkControlBridge::Serve()
+void UbsimNetworkControlBridge::Serve()
 {
     if (!bound_) {
-        throw std::runtime_error("GM/GW network control bridge is not bound");
+        throw std::runtime_error("UBSIM network control bridge is not bound");
     }
 
     while (!shutdown_) {
@@ -90,7 +90,7 @@ void GmGwNetworkControlBridge::Serve()
             if (errno == EINTR) {
                 continue;
             }
-            NS_LOG_ERROR("GM/GW control recv failed: " << std::strerror(errno));
+            NS_LOG_ERROR("UBSIM network control recv failed: " << std::strerror(errno));
             continue;
         }
 
@@ -100,7 +100,7 @@ void GmGwNetworkControlBridge::Serve()
     }
 }
 
-void GmGwNetworkControlBridge::Stop()
+void UbsimNetworkControlBridge::Stop()
 {
     shutdown_ = true;
     if (boundaryEvent_.IsPending()) {
@@ -120,12 +120,12 @@ void GmGwNetworkControlBridge::Stop()
     bound_ = false;
 }
 
-bool GmGwNetworkControlBridge::IsBound() const
+bool UbsimNetworkControlBridge::IsBound() const
 {
     return bound_;
 }
 
-void GmGwNetworkControlBridge::RegisterMemDev(UbsimMemDev* dev)
+void UbsimNetworkControlBridge::RegisterMemDev(UbsimMemDev* dev)
 {
     if (!dev) {
         return;
@@ -135,12 +135,12 @@ void GmGwNetworkControlBridge::RegisterMemDev(UbsimMemDev* dev)
     }
 }
 
-void GmGwNetworkControlBridge::UnregisterMemDev(UbsimMemDev* dev)
+void UbsimNetworkControlBridge::UnregisterMemDev(UbsimMemDev* dev)
 {
     memDevs_.erase(std::remove(memDevs_.begin(), memDevs_.end(), dev), memDevs_.end());
 }
 
-void GmGwNetworkControlBridge::RecordIngress(uint16_t src, uint16_t dst)
+void UbsimNetworkControlBridge::RecordIngress(uint16_t src, uint16_t dst)
 {
     (void)src;
     (void)dst;
@@ -148,7 +148,7 @@ void GmGwNetworkControlBridge::RecordIngress(uint16_t src, uint16_t dst)
     ++pendingTasks_;
 }
 
-void GmGwNetworkControlBridge::RecordDelivery(uint16_t src, uint16_t dst)
+void UbsimNetworkControlBridge::RecordDelivery(uint16_t src, uint16_t dst)
 {
     (void)src;
     if (pendingTasks_ > 0) {
@@ -166,18 +166,18 @@ void GmGwNetworkControlBridge::RecordDelivery(uint16_t src, uint16_t dst)
     workPending_ = true;
 }
 
-void GmGwNetworkControlBridge::ConsumeLatchedDeliveries()
+void UbsimNetworkControlBridge::ConsumeLatchedDeliveries()
 {
     deliveryLatched_ = false;
 }
 
-void GmGwNetworkControlBridge::MarkWorkPending()
+void UbsimNetworkControlBridge::MarkWorkPending()
 {
     workPending_ = true;
     ++pendingTasks_;
 }
 
-void GmGwNetworkControlBridge::PollMemDevs(uint32_t maxRounds)
+void UbsimNetworkControlBridge::PollMemDevs(uint32_t maxRounds)
 {
     const uint64_t now = NowPs();
     bool progressed = true;
@@ -192,7 +192,7 @@ void GmGwNetworkControlBridge::PollMemDevs(uint32_t maxRounds)
     }
 }
 
-std::string GmGwNetworkControlBridge::HandleCommand(const std::string& request)
+std::string UbsimNetworkControlBridge::HandleCommand(const std::string& request)
 {
     std::string type;
     Fields fields = ParseFields(request, &type);
@@ -217,7 +217,7 @@ std::string GmGwNetworkControlBridge::HandleCommand(const std::string& request)
     return Encode("CTRL_ERROR", {{"error", "unsupported command: " + type}, {"sim_time", std::to_string(NowPs())}});
 }
 
-std::string GmGwNetworkControlBridge::HandleQuery()
+std::string UbsimNetworkControlBridge::HandleQuery()
 {
     // Keep CTRL_QUERY cheap and non-blocking. Draining memdevs here can make
     // the REP handler run for a long time under multi-gem5 traffic and cause
@@ -225,7 +225,7 @@ std::string GmGwNetworkControlBridge::HandleQuery()
     return BuildStatusReply("CTRL_ACK", "query");
 }
 
-std::string GmGwNetworkControlBridge::HandleStartNet(const Fields& fields)
+std::string UbsimNetworkControlBridge::HandleStartNet(const Fields& fields)
 {
     if (readyDeliveries_ > 0 || arrivedHost0_ > 0 || arrivedHost1_ > 0) {
         return BuildStartReply("ARRIVAL", "host-visible delivery is already ready");
@@ -255,7 +255,7 @@ std::string GmGwNetworkControlBridge::HandleStartNet(const Fields& fields)
     return BuildStartReply(result, detail);
 }
 
-std::string GmGwNetworkControlBridge::HandleStep(const Fields& fields)
+std::string UbsimNetworkControlBridge::HandleStep(const Fields& fields)
 {
     if (ReadUint64(fields, "ack_previous", 0) != 0) {
         ClearReportedArrivals();
@@ -295,14 +295,14 @@ std::string GmGwNetworkControlBridge::HandleStep(const Fields& fields)
     return BuildStartReply(result, detail);
 }
 
-std::string GmGwNetworkControlBridge::HandleAckDeliveries()
+std::string UbsimNetworkControlBridge::HandleAckDeliveries()
 {
     ClearReportedArrivals();
     ConsumeDeliveriesNow();
     return BuildStatusReply("CTRL_ACK", "ack_deliveries");
 }
 
-std::string GmGwNetworkControlBridge::HandleConsumeDeliveries()
+std::string UbsimNetworkControlBridge::HandleConsumeDeliveries()
 {
     ConsumeLatchedDeliveries();
     ClearReportedArrivals();
@@ -310,21 +310,21 @@ std::string GmGwNetworkControlBridge::HandleConsumeDeliveries()
     return BuildStatusReply("CTRL_ACK", "consume_deliveries");
 }
 
-void GmGwNetworkControlBridge::ScheduleConsumeDeliveries()
+void UbsimNetworkControlBridge::ScheduleConsumeDeliveries()
 {
     if (consumeEvent_.IsPending()) {
         return;
     }
-    consumeEvent_ = Simulator::ScheduleNow(&GmGwNetworkControlBridge::ConsumeDeliveriesEvent, this);
+    consumeEvent_ = Simulator::ScheduleNow(&UbsimNetworkControlBridge::ConsumeDeliveriesEvent, this);
 }
 
-void GmGwNetworkControlBridge::AdvanceOneSlice(uint64_t ticks, uint64_t requestedBoundaryPs)
+void UbsimNetworkControlBridge::AdvanceOneSlice(uint64_t ticks, uint64_t requestedBoundaryPs)
 {
     advancing_ = true;
     stoppedForArrival_ = false;
     stoppedForBoundary_ = false;
     const uint64_t scheduledTicks = std::min(ticks, kMaxControlAdvancePs);
-    boundaryEvent_ = Simulator::Schedule(PicoSeconds(scheduledTicks), &GmGwNetworkControlBridge::StopForBoundary, this);
+    boundaryEvent_ = Simulator::Schedule(PicoSeconds(scheduledTicks), &UbsimNetworkControlBridge::StopForBoundary, this);
     Simulator::Run();
     if (boundaryEvent_.IsPending()) {
         Simulator::Cancel(boundaryEvent_);
@@ -335,17 +335,17 @@ void GmGwNetworkControlBridge::AdvanceOneSlice(uint64_t ticks, uint64_t requeste
     }
 }
 
-void GmGwNetworkControlBridge::ConsumeDeliveriesEvent()
+void UbsimNetworkControlBridge::ConsumeDeliveriesEvent()
 {
     ConsumeDeliveriesNow();
 }
 
-void GmGwNetworkControlBridge::ConsumeDeliveriesNow()
+void UbsimNetworkControlBridge::ConsumeDeliveriesNow()
 {
     PollMemDevs();
 }
 
-std::string GmGwNetworkControlBridge::HandleShutdown()
+std::string UbsimNetworkControlBridge::HandleShutdown()
 {
     shutdown_ = true;
     if (advancing_) {
@@ -354,7 +354,7 @@ std::string GmGwNetworkControlBridge::HandleShutdown()
     return BuildStatusReply("CTRL_ACK", "shutdown");
 }
 
-std::string GmGwNetworkControlBridge::BuildStatusReply(const std::string& type, const std::string& operation) const
+std::string UbsimNetworkControlBridge::BuildStatusReply(const std::string& type, const std::string& operation) const
 {
     const uint64_t reportedReady = deliveryLatched_ ? std::max<uint64_t>(1, readyDeliveries_) : readyDeliveries_;
     Fields fields = {
@@ -371,7 +371,7 @@ std::string GmGwNetworkControlBridge::BuildStatusReply(const std::string& type, 
     return Encode(type, fields);
 }
 
-std::string GmGwNetworkControlBridge::BuildStartReply(const std::string& result, const std::string& detail) const
+std::string UbsimNetworkControlBridge::BuildStartReply(const std::string& result, const std::string& detail) const
 {
     const uint64_t reportedReady = deliveryLatched_ ? std::max<uint64_t>(1, readyDeliveries_) : readyDeliveries_;
     Fields fields = {
@@ -386,7 +386,7 @@ std::string GmGwNetworkControlBridge::BuildStartReply(const std::string& result,
     return Encode("CTRL_STOP_NET", fields);
 }
 
-void GmGwNetworkControlBridge::StopForBoundary()
+void UbsimNetworkControlBridge::StopForBoundary()
 {
     stoppedForBoundary_ = true;
     if (advancing_) {
@@ -394,7 +394,7 @@ void GmGwNetworkControlBridge::StopForBoundary()
     }
 }
 
-void GmGwNetworkControlBridge::StopForArrival()
+void UbsimNetworkControlBridge::StopForArrival()
 {
     stoppedForArrival_ = true;
     if (advancing_) {
@@ -402,7 +402,7 @@ void GmGwNetworkControlBridge::StopForArrival()
     }
 }
 
-void GmGwNetworkControlBridge::ClearReportedArrivals()
+void UbsimNetworkControlBridge::ClearReportedArrivals()
 {
     readyDeliveries_ = 0;
     arrivedHost0_ = 0;
@@ -412,7 +412,7 @@ void GmGwNetworkControlBridge::ClearReportedArrivals()
     }
 }
 
-GmGwNetworkControlBridge::Fields GmGwNetworkControlBridge::ParseFields(const std::string& request, std::string* type)
+UbsimNetworkControlBridge::Fields UbsimNetworkControlBridge::ParseFields(const std::string& request, std::string* type)
 {
     Fields fields;
     std::stringstream ss(request);
@@ -430,7 +430,7 @@ GmGwNetworkControlBridge::Fields GmGwNetworkControlBridge::ParseFields(const std
     return fields;
 }
 
-std::string GmGwNetworkControlBridge::Encode(const std::string& type, const Fields& fields)
+std::string UbsimNetworkControlBridge::Encode(const std::string& type, const Fields& fields)
 {
     std::string encoded = type;
     for (const auto& item : fields) {
@@ -442,7 +442,7 @@ std::string GmGwNetworkControlBridge::Encode(const std::string& type, const Fiel
     return encoded;
 }
 
-uint64_t GmGwNetworkControlBridge::ReadUint64(const Fields& fields, const std::string& key, uint64_t defaultValue)
+uint64_t UbsimNetworkControlBridge::ReadUint64(const Fields& fields, const std::string& key, uint64_t defaultValue)
 {
     auto it = fields.find(key);
     if (it == fields.end()) {
@@ -455,7 +455,7 @@ uint64_t GmGwNetworkControlBridge::ReadUint64(const Fields& fields, const std::s
     }
 }
 
-uint64_t GmGwNetworkControlBridge::NowPs()
+uint64_t UbsimNetworkControlBridge::NowPs()
 {
     return Simulator::Now().ToInteger(Time::PS);
 }

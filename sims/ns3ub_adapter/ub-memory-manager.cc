@@ -1,14 +1,7 @@
 #include "ub-memory-manager.h"
 #include "ns3/simulator.h"
 #include "ns3/ub-controller.h"
-#include "ns3/ubsim-gm-gw-control.h"
 
-#include <algorithm>
-#include <iostream>
-
-#include <map>
-#include <string>
-#include <vector>
 
 namespace ns3 {
 
@@ -16,121 +9,6 @@ NS_LOG_COMPONENT_DEFINE("UbMemoryManager");
 NS_OBJECT_ENSURE_REGISTERED(UbMemoryManager);
 
 std::atomic<uint32_t> UbMemoryManager::m_taskId{0};
-
-
-namespace {
-std::map<std::string, ns3::Ptr<ns3::Packet>> g_remoteStorePayloads;
-
-struct ShadowStoreEntry {
-    uint64_t addr = 0;
-    std::vector<uint8_t> bytes;
-};
-
-std::map<uint32_t, std::vector<ShadowStoreEntry>> g_committedStores;
-
-std::string StorePayloadKey(uint32_t src, uint32_t dst, uint64_t addr, uint32_t size)
-{
-    return std::to_string(src) + ":" + std::to_string(dst) + ":" +
-           std::to_string(addr) + ":" + std::to_string(size);
-}
-
-bool IsMailboxReadyFlagAddress(uint64_t addr)
-{
-    const uint64_t offset = addr & 0xfffULL;
-    return offset == 0 || offset == 0x800ULL;
-}
-
-bool IsMailboxShadowAddress(uint64_t addr)
-{
-    return addr >= 0x70000000ULL && addr < 0x70020000ULL;
-}
-
-void RememberCommittedStore(uint32_t node, uint64_t addr, ns3::Ptr<ns3::Packet> packet)
-{
-    if (!packet || packet->GetSize() == 0) {
-        return;
-    }
-    std::vector<uint8_t> bytes(packet->GetSize());
-    packet->CopyData(bytes.data(), bytes.size());
-    auto& entries = g_committedStores[node];
-    for (auto& entry : entries) {
-        if (entry.addr == addr) {
-            entry.bytes = std::move(bytes);
-            return;
-        }
-    }
-    entries.push_back(ShadowStoreEntry{addr, std::move(bytes)});
-}
-
-ns3::Ptr<ns3::Packet> LookupCommittedStore(uint32_t node, uint64_t addr, uint32_t size)
-{
-    auto it = g_committedStores.find(node);
-    if (it == g_committedStores.end() || size == 0) {
-        return nullptr;
-    }
-    for (const auto& entry : it->second) {
-        const uint64_t start = entry.addr;
-        const uint64_t end = entry.addr + entry.bytes.size();
-        if (addr >= start && addr + size <= end) {
-            std::vector<uint8_t> bytes(size);
-            const uint64_t offset = addr - start;
-            std::copy(entry.bytes.begin() + offset, entry.bytes.begin() + offset + size, bytes.begin());
-            return ns3::Create<ns3::Packet>(bytes.data(), size);
-        }
-    }
-    return nullptr;
-}
-
-struct DeliveryState {
-    uint32_t pendingWrites = 0;
-    bool readyFlagCompleted = false;
-};
-
-std::map<std::string, DeliveryState> g_deliveryStates;
-
-uint64_t MailboxSlotBase(uint64_t addr)
-{
-    uint64_t slot = addr & ~0xfffULL;
-    if ((addr & 0xfffULL) >= 0x800ULL) {
-        slot += 0x800ULL;
-    }
-    return slot;
-}
-
-std::string DeliveryKey(uint32_t src, uint32_t dst, uint64_t addr)
-{
-    return std::to_string(src) + ":" + std::to_string(dst) + ":" +
-           std::to_string(MailboxSlotBase(addr));
-}
-
-void MarkWriteIssued(uint32_t src, uint32_t dst, uint64_t addr)
-{
-    g_deliveryStates[DeliveryKey(src, dst, addr)].pendingWrites++;
-}
-
-void MarkWriteCompleted(uint32_t src, uint32_t dst, uint64_t addr)
-{
-    const std::string key = DeliveryKey(src, dst, addr);
-    auto& state = g_deliveryStates[key];
-    if (state.pendingWrites > 0) {
-        state.pendingWrites--;
-    }
-    if (IsMailboxReadyFlagAddress(addr)) {
-        state.readyFlagCompleted = true;
-    }
-    if (state.readyFlagCompleted && state.pendingWrites == 0) {
-        std::cerr << "OD_STORE_COMMITTED src=" << src << " dst=" << dst
-                  << " addr=0x" << std::hex << addr << std::dec
-                  << " node=" << " pending=" << state.pendingWrites << std::endl;
-        NS_LOG_UNCOND("OD_DELIVERY_READY src=" << src << " dst=" << dst
-                      << " addr=0x" << std::hex << addr << std::dec);
-        ubsim::GmGwNetworkControlBridge::Get().RecordDelivery(
-            static_cast<uint16_t>(src),
-            static_cast<uint16_t>(dst));
-        g_deliveryStates.erase(key);
-    }
-}
-}
 
 
 TypeId UbMemoryManager::GetTypeId(void)
@@ -212,12 +90,6 @@ bool UbMemoryManager::InitializeUbsimMemDev_()
         auto it = m_requestContexts.find(req_id);
         if (it != m_requestContexts.end()) {
             NS_LOG_DEBUG("Received READ_RESP: req_id=" << req_id << ", data size=" << data->GetSize());
-            if (it->second.type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_READ)) {
-                Ptr<Packet> shadow = LookupCommittedStore(it->second.dst, it->second.address, it->second.size);
-                if (shadow) {
-                    data = shadow;
-                }
-            }
             if (it->second.taskId != 0) {
                 uint32_t taskId = it->second.taskId;
                 m_requestContexts.erase(it);
@@ -241,14 +113,7 @@ bool UbMemoryManager::InitializeUbsimMemDev_()
     m_memDev->SetWriteRespCallback([this](uint64_t req_id) {
         auto it = m_requestContexts.find(req_id);
         if (it != m_requestContexts.end()) {
-            std::cerr << "OD_WRITE_RESP req_id=" << req_id << " node=" << m_node->GetId()
-                      << " addr=0x" << std::hex << it->second.address << std::dec
-                      << " src=" << it->second.src << " dst=" << it->second.dst << std::endl;
             NS_LOG_DEBUG("Received WRITE_RESP: req_id=" << req_id);
-            if (it->second.type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE)) {
-                RememberCommittedStore(it->second.dst, it->second.address, it->second.packet);
-                MarkWriteCompleted(it->second.src, it->second.dst, it->second.address);
-            }
             if (it->second.taskId != 0) {
                 uint32_t taskId = it->second.taskId;
                 m_requestContexts.erase(it);
@@ -295,15 +160,6 @@ bool UbMemoryManager::InitializeUbsimMemDev_()
                             << ", addr=0x" << std::hex << std::uppercase << addr << std::dec
                             << ", posted=" << posted);
             NS_LOG_DEBUG("HostDev received WRITE_REQ: req_id=" << req_id << " unique_task_id=" << currentId << ", addr=" << addr << " src=" << srcNodeId << " dest=" << destNodeId << ", data size=" << data->GetSize() << ", posted=" << posted);
-            if (IsMailboxShadowAddress(addr)) {
-                RememberCommittedStore(destNodeId, addr, data);
-                MarkWriteCompleted(srcNodeId, destNodeId, addr);
-                NS_LOG_UNCOND("OD_STORE_SHADOW_FAST src=" << srcNodeId << " dst=" << destNodeId
-                              << " addr=0x" << std::hex << std::uppercase << addr << std::dec
-                              << " len=" << data->GetSize());
-                CompleteTask(currentId, data);
-                return;
-            }
             ubFunc->PushLdstTask(srcNodeId, destNodeId, data->GetSize(), addr, currentId, UbMemOperationType::STORE, threadId);
         });
         // 同时m_upperDev配置为自身，通过自身的mem_port返回消息
@@ -374,18 +230,6 @@ bool UbMemoryManager::InitializeUbsimUpperDev_()
                             << ", posted=" << posted);
         }
         NS_LOG_DEBUG("HostDev received WRITE_REQ: req_id=" << req_id << " unique_task_id=" << currentId << ", addr=" << addr << " src=" << srcNodeId << " dest=" << destNodeId << ", data size=" << data->GetSize() << ", posted=" << posted);
-        if (IsMailboxShadowAddress(addr)) {
-            RememberCommittedStore(destNodeId, addr, data);
-            MarkWriteCompleted(srcNodeId, destNodeId, addr);
-            NS_LOG_UNCOND("OD_STORE_SHADOW_FAST src=" << srcNodeId << " dst=" << destNodeId
-                          << " addr=0x" << std::hex << std::uppercase << addr << std::dec
-                          << " len=" << data->GetSize());
-            CompleteTask(currentId, data);
-            return;
-        }
-        if (data && data->GetSize() > 0) {
-            g_remoteStorePayloads[StorePayloadKey(srcNodeId, destNodeId, addr, data->GetSize())] = data->Copy();
-        }
         ubFunc->PushLdstTask(srcNodeId, destNodeId, data->GetSize(), addr, currentId, UbMemOperationType::STORE, threadId);
     });
     return m_upperDev->init("mem-" + std::to_string(m_deviceNodes + m_node->GetId()));
@@ -520,17 +364,6 @@ void UbMemoryManager::RetryPendingHostResponses_()
 void UbMemoryManager::ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t virtualAddress, uint32_t src, uint32_t dst, Ptr<Packet> packet, Callback<void, Ptr<Packet>> callback, uint32_t taskId)
 {
 
-    if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE) && size > 0 && (!packet || packet->GetSize() == 0)) {
-        auto payloadIt = g_remoteStorePayloads.find(StorePayloadKey(src, dst, virtualAddress, size));
-        if (payloadIt != g_remoteStorePayloads.end()) {
-            packet = payloadIt->second->Copy();
-            g_remoteStorePayloads.erase(payloadIt);
-            NS_LOG_DEBUG("Recovered remote STORE payload: size=" << packet->GetSize()
-                         << " src=" << src << " dst=" << dst
-                         << " addr=0x" << std::hex << std::uppercase << virtualAddress << std::dec);
-        }
-    }
-
     if(!m_initializedUbsimMemDev || !m_useUbsimMemDev){
         // Schedule内存处理，传递回调函数
         Simulator::Schedule(m_processingDelay,
@@ -539,40 +372,6 @@ void UbMemoryManager::ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t
 
         NS_LOG_DEBUG("Memory processing fixed latency scheduled: Packet: " << packet->GetUid() << ", size: " << size
                     <<" address: " << virtualAddress << " delay: " << m_processingDelay.GetNanoSeconds() << "ns");
-        return;
-    }
-
-    if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_READ)) {
-        Ptr<Packet> shadow = LookupCommittedStore(dst, virtualAddress, size);
-        if (shadow) {
-            NS_LOG_UNCOND("OD_LOAD_SHADOW_HIT node=" << (m_node ? m_node->GetId() : 0)
-                          << " src=" << src << " dst=" << dst
-                          << " addr=0x" << std::hex << std::uppercase << virtualAddress << std::dec
-                          << " len=" << size);
-            if (taskId != 0) {
-                Simulator::ScheduleNow(&UbMemoryManager::CompleteTask, this, taskId, shadow);
-            } else {
-                Ptr<Packet> originalPacket = packet;
-                originalPacket->AddAtEnd(shadow);
-                Simulator::ScheduleNow(callback, originalPacket);
-            }
-            return;
-        }
-    }
-
-    if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE) &&
-        IsMailboxShadowAddress(virtualAddress) && packet && packet->GetSize() > 0) {
-        RememberCommittedStore(dst, virtualAddress, packet);
-        MarkWriteCompleted(src, dst, virtualAddress);
-        NS_LOG_UNCOND("OD_STORE_SHADOW_FAST node=" << (m_node ? m_node->GetId() : 0)
-                      << " src=" << src << " dst=" << dst
-                      << " addr=0x" << std::hex << std::uppercase << virtualAddress << std::dec
-                      << " len=" << size);
-        if (taskId != 0) {
-            Simulator::ScheduleNow(&UbMemoryManager::CompleteTask, this, taskId, packet);
-        } else {
-            Simulator::ScheduleNow(callback, packet);
-        }
         return;
     }
 
@@ -588,11 +387,6 @@ void UbMemoryManager::ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t
     context.callback = callback;
     context.taskId = taskId;
     m_requestContexts[req_id] = context;
-    if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE)) {
-        MarkWriteIssued(src, dst, virtualAddress);
-    }
-
-
     ProcessPendingRequests_();
     
     if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_READ)) { // 读请求

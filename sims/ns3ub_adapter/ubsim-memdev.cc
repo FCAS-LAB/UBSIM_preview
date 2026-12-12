@@ -3,7 +3,7 @@
  */
 
 #include "ubsim-memdev.h"
-#include "ubsim-gm-gw-control.h"
+#include "ubsim-network-control.h"
 #include "ns3/log.h"
 #include "ns3/string.h"
 #include "ns3/integer.h"
@@ -26,13 +26,13 @@ constexpr uint32_t kProcessInputPollBudget = 4096;
 UbsimMemDev::UbsimMemDev() : pollInterval(0), is_sync_enabled(true)
 {
     NS_LOG_FUNCTION(this);
-    GmGwNetworkControlBridge::Get().RegisterMemDev(this);
+    UbsimNetworkControlBridge::Get().RegisterMemDev(this);
 }
 
 UbsimMemDev::~UbsimMemDev()
 {
     NS_LOG_FUNCTION(this);
-    GmGwNetworkControlBridge::Get().UnregisterMemDev(this);
+    UbsimNetworkControlBridge::Get().UnregisterMemDev(this);
 }
 
 bool UbsimMemDev::init(const std::string& port_name)
@@ -143,7 +143,7 @@ bool UbsimMemDev::SendReadResp(uint64_t req_id, uint16_t src, uint16_t dst, Ptr<
 
     bool sent = ubsimPort.send(msg);
     if (sent) {
-        GmGwNetworkControlBridge::Get().RecordDelivery(src, dst);
+        UbsimNetworkControlBridge::Get().RecordDelivery(src, dst);
     }
     return sent;
 }
@@ -162,7 +162,7 @@ bool UbsimMemDev::SendWriteResp(uint64_t req_id, uint16_t src, uint16_t dst)
     msg->setType(MemMessageType::kWriteResp);
     bool sent = ubsimPort.send(msg);
     if (sent) {
-        GmGwNetworkControlBridge::Get().RecordDelivery(src, dst);
+        UbsimNetworkControlBridge::Get().RecordDelivery(src, dst);
     }
     return sent;
 }
@@ -214,7 +214,7 @@ void UbsimMemDev::processMsg(MemMessage* msg)
         default:
             NS_ABORT_MSG("UbsimMemDev: unsupported mem msg type " << unsigned(ty));
     }
-    GmGwNetworkControlBridge::Get().RecordIngress(srcId, dstId);
+    UbsimNetworkControlBridge::Get().RecordIngress(srcId, dstId);
 }
 
 bool UbsimMemDev::poll(uint64_t currentTs)

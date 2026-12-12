@@ -105,7 +105,7 @@ echo "==== 正在迁移适配器文件 ===="
 DEST_SRC_DIR="$TARGET_DIR/src/ubsim"
 mkdir -p "$DEST_SRC_DIR" || { echo "错误：无法创建目标目录 $DEST_SRC_DIR"; exit 1; }
 
-FILES_TO_COPY=("ubsim-memdev.cc" "ubsim-memdev.h" "ubsim-gm-gw-control.cc" "ubsim-gm-gw-control.h" "CMakeLists.txt")
+FILES_TO_COPY=("ubsim-memdev.cc" "ubsim-memdev.h" "ubsim-network-control.cc" "ubsim-network-control.h" "CMakeLists.txt")
 for file in "${FILES_TO_COPY[@]}"; do
     if [ -f "$SCRIPT_DIR/$file" ]; then
         cp -f "$SCRIPT_DIR/$file" "$DEST_SRC_DIR/" || {
@@ -136,7 +136,7 @@ echo "adapter overlay 文件检查:"
 find "$DEST_SRC_DIR/adapter" -maxdepth 3 -type f | sort | sed "s#^$DEST_SRC_DIR/##" | head -50
 
 for required in \
-    "$DEST_SRC_DIR/ubsim-gm-gw-control.h" \
+    "$DEST_SRC_DIR/ubsim-network-control.h" \
     "$DEST_SRC_DIR/adapter/port/memory_port.h" \
     "$DEST_SRC_DIR/adapter/message/memory_message.h" \
     "$DEST_SRC_DIR/adapter/utils/port_params_loader.h"; do

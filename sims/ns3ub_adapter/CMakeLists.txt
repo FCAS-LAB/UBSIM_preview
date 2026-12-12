@@ -12,10 +12,10 @@ build_lib(
   LIBNAME ns3ubsim
   SOURCE_FILES
     ubsim-memdev.cc
-    ubsim-gm-gw-control.cc
+    ubsim-network-control.cc
   HEADER_FILES
     ubsim-memdev.h
-    ubsim-gm-gw-control.h
+    ubsim-network-control.h
   LIBRARIES_TO_LINK ${libinternet}
                     ${libnetwork}
                     ${ubsim_path}/bin/libubsim.a

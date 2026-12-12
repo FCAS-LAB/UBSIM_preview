@@ -2,8 +2,8 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  */
 
-#ifndef UBSIM_GM_GW_CONTROL_H_
-#define UBSIM_GM_GW_CONTROL_H_
+#ifndef UBSIM_NETWORK_CONTROL_H_
+#define UBSIM_NETWORK_CONTROL_H_
 
 #include <cstdint>
 #include <string>
@@ -18,9 +18,9 @@ namespace ubsim {
 
 class UbsimMemDev;
 
-class GmGwNetworkControlBridge {
+class UbsimNetworkControlBridge {
 public:
-    static GmGwNetworkControlBridge& Get();
+    static UbsimNetworkControlBridge& Get();
 
     bool Bind(const std::string& endpoint);
     void Serve();
@@ -36,11 +36,11 @@ public:
     void ConsumeLatchedDeliveries();
 
 private:
-    GmGwNetworkControlBridge();
-    ~GmGwNetworkControlBridge();
+    UbsimNetworkControlBridge();
+    ~UbsimNetworkControlBridge();
 
-    GmGwNetworkControlBridge(const GmGwNetworkControlBridge&) = delete;
-    GmGwNetworkControlBridge& operator=(const GmGwNetworkControlBridge&) = delete;
+    UbsimNetworkControlBridge(const UbsimNetworkControlBridge&) = delete;
+    UbsimNetworkControlBridge& operator=(const UbsimNetworkControlBridge&) = delete;
 
     using Fields = std::unordered_map<std::string, std::string>;
 
@@ -88,4 +88,4 @@ private:
 }  // namespace ubsim
 }  // namespace ns3
 
-#endif  // UBSIM_GM_GW_CONTROL_H_
+#endif  // UBSIM_NETWORK_CONTROL_H_
