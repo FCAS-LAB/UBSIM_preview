@@ -1,148 +1,56 @@
-# build_docker.sh 使用说明
+# Docker 环境
 
-## 快速开始
+Docker 环境用于提供一致的 Ubuntu 24.04、编译器、CMake、ZeroMQ 和 Python 依赖。镜像会在构建阶段编译 UBSIM 核心库，外部仿真器按需构建。
 
-```bash
-# 构建 release 镜像（使用 Nuitka 打包）
-./script/build_docker.sh
+## 前置条件
 
-# 构建开发环境镜像（包含源码）
-./script/build_docker.sh dev
+- Docker Engine
+- Docker Compose v2
+- 可以访问 Ubuntu 镜像和 Ubuntu 软件源
+- 如果所在网络需要代理，设置 `HTTP_PROXY` 和 `HTTPS_PROXY`
 
-# 指定版本号
-./script/build_docker.sh release -t 2.0
+## 构建镜像
 
-# 使用代理
-./script/build_docker.sh dev --proxy
-```
+在仓库根目录执行：
 
-## 基本用法
-
-```bash
-./script/build_docker.sh [模式] [选项]
-```
-
-### 模式
-
-- `dev`：构建开发环境镜像（包含源码，可用于调试）
-- `release`：构建发布镜像（默认，使用 Nuitka 打包）
-
-### 选项
-
-| 选项 | 说明 | 默认值 |
-|------|------|--------|
-| `-t, --tag` | 镜像版本标签 | 1.0 |
-| `-p, --proxy` | 启用代理构建 | 不使用 |
-| `-h, --help` | 显示帮助信息 | - |
-
-## 特性
-
-- **自动环境检查**：自动检查并拉取 ubuntu:24.04 基础镜像
-- **任意位置执行**：从任意目录执行会自动切换到项目根目录
-- **可选代理**：默认不使用代理，需要网络代理时使用 `--proxy` 参数
-
-## Dockerfile 结构
-
-```
-script/
-└── build_docker/
-    ├── build_docker.sh
-    └── Dockerfile           # 统一 Dockerfile，支持 dev/release 多阶段构建
-```
-
-## 输出镜像
-
-- `ubsim-dev:<tag>`：开发环境镜像（包含源码和编译产物，可用于调试）
-- `ubsim-release:<tag>`：发布镜像（包含完整编译产物，使用 Nuitka 打包，可独立运行）
-
-## 常见场景
-
-### 场景1：构建 release 镜像
 ```bash
 ./script/build_docker.sh
 ```
 
-### 场景2：构建开发环境进行调试
-```bash
-./script/build_docker.sh dev
-
-# 临时进入容器调试
-docker run -it --rm --entrypoint /bin/bash ubsim-dev:1.0
-```
-
-### 场景3：使用代理构建
-```bash
-# 配置代理环境变量
-export HTTP_PROXY="http://proxy.example.com:8080"
-export HTTPS_PROXY="http://proxy.example.com:8080"
-
-# 使用代理构建
-./script/build_docker.sh dev --proxy
-./script/build_docker.sh release --proxy
-```
-
-## 镜像使用
-
-### 快速启动
-
-在项目目录下执行：
+也可以指定镜像标签：
 
 ```bash
-docker run --rm \
-    -v $(pwd)/example/gem5-ns3ub-ramulator/ubsim_config.json:/opt/ubsim/config.json \
-    -v $(pwd)/apps:/opt/ubsim/apps \
-    -v $(pwd)/logs:/opt/ubsim/logs \
-    ubsim-release:1.0 -i config.json
-
+./script/build_docker.sh --tag ubsim-preview:test
 ```
 
-也可以临时创建容器进入
+脚本完成后，镜像中应包含 `/workspace/bin/libubsim.a`。
+
+## 启动开发容器
 
 ```bash
-docker run -it --rm --entrypoint /bin/bash \
-    -v $(pwd)/apps:/opt/ubsim/apps \
-    -v $(pwd)/logs:/opt/ubsim/logs \
-    ubsim-release:1.0
-
-./ubsim-release -i example/gem5-ns3ub-ramulator/ubsim_config.json
+docker compose run --rm ubsim-preview
 ```
 
-### 目录映射
+Compose 会把当前仓库挂载到 `/workspace`，容器中的构建产物和日志会保留在当前目录。
 
-| 宿主机路径 | 容器内路径 | 说明 |
-|-----------|-------------|------|
-| `$(pwd)/xxx/ubsim_config.json` | `/opt/ubsim/config.json` | 必须，仿真配置文件 |
-| `$(pwd)/apps/` | `/opt/ubsim/apps/` | 可选，存放自定义二进制程序 |
-| `$(pwd)/logs/` | `/opt/ubsim/logs/` | 自动生成，仿真结果输出 |
+## 验证安装
 
-### 自定义仿真程序
+容器内执行：
 
-将编译好的二进制文件放入宿主机的 `apps/` 目录，并修改 `ubsim_config.json`：
-
-```json
-"gem5-0": {
-  "binary": "./sims/gem5/build/ALL/gem5.opt",
-  "args": "--debug-flags=UbsimAdapter ./sims/gem5_adapter/run_ubsim_se.py --binary=./apps/my_custom_app -- -arg1 input.txt",
-  "is_master": true
-}
+```bash
+test -f bin/libubsim.a
+test -x script/build_sims.sh
+python3 benchmark/collectives/run_ubsim_collective_scale.py --help
 ```
 
-- `--binary=./apps/my_custom_app`：指向用户挂载的程序
-- 之后的内容：透传给 `my_custom_app` 的命令行参数
+三个命令都成功返回，说明核心库、构建脚本和 benchmark 运行器已准备好。完整 benchmark 还需要构建 gem5、NS-3-UB 和 Ramulator2 适配器。
 
-### 结果分析
+## 构建外部仿真器
 
-仿真结束后，结果存储在 `logs/TIMESTAMP/` 目录下。
+在容器内执行：
 
-**关键日志：**
-- `ns3ub-0.stderr.log`：核心分析文件，记录读写语义的精确时间戳
-
-**耗时计算：**
-通过搜索 `Received` 和 `Complete` 关键字计算单次请求的 Latency：
-
-```
-+0.000662080s [STORE Task Received] taskid=1715, addr=0xB25C0
-+0.000662351s [STORE Task Complete] taskid=1715
+```bash
+./script/build_sims.sh build gem5_adapter ramulator2_adapter ns3ub_adapter
 ```
 
-Latency = 0.000662351s - 0.000662080s = 0.271us
+这些组件需要下载第三方源码并进行本地编译，耗时和磁盘占用明显高于核心库构建。

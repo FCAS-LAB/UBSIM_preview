@@ -1,36 +1,87 @@
 # UBSIM_Preview
 
-UBSIM_Preview 是一个独立的 UBSIM TQ 预览库，保留一阶段的 10 个 benchmark 和大规模参数化入口。
-
-## 范围
-
-- 5 个计算型 benchmark，弱扩展支持 H32。
-- 5 个通信型 benchmark，多 round 支持 H128。
-- TQ 是唯一同步模式，OD 和 SST 不属于本库。
-- 当前阶段保持可运行结构，后续再进行模块重构。
+UBSIM_Preview 是一个面向超节点的仿真框架预览库。它面向第一次接触 UBSIM 的使用者，提供可以直接构建、验证和运行的仿真平台，以及五个通信型 benchmark 示例。
 
 ## 目录
 
-- `benchmark/` 通信型 H128 入口和运行器。
-- `benchmarks/compute_weak_h32_20261123/` 计算型 H32 入口。
-- `benchmark/collectives/`、`benchmark/runtime/` 通信型多 round 用例。
-- `sims/` gem5、NS-3-UB、Ramulator2 和 UBSIM 适配器源码。
-- `example/` 配置模板。
-- `docs/` 构建说明。
+- `src/`：UBSIM 核心库和适配器接口。
+- `sims/`：内置组件以及 gem5、NS-3-UB、Ramulator2 适配器。
+- `benchmark/`：五个通信型 benchmark 的构建和运行入口。
+- `example/`：最小配置和联合仿真配置模板。
+- `docs/`：安装、构建、组件和 benchmark 使用说明。
+- `script/`：本地和 Docker 构建脚本。
 
 ## 快速开始
 
-完整环境需要 Ubuntu、GCC、Python、gem5、NS-3-UB 和 Ramulator2。
+### 方式一：Docker
+
+需要 Docker Engine 和 Docker Compose。
 
 ```bash
-./script/build_sims.sh
-HOSTS="4 8 16 32 64 128" bash benchmark/collectives/build_collective_scale.sh
-HOSTS="4 8 16 32 64 128" bash benchmark/build_scale.sh
-HOSTS="4 8 16 32 64 128" bash benchmark/build_combine_scale.sh
+./script/build_docker.sh
+docker compose run --rm ubsim-preview
 ```
 
-计算型 benchmark 的运行说明见 `benchmarks/compute_weak_h32_20261123`。
+进入容器后，可以验证核心库：
 
-## 复现记录
+```bash
+ls bin/libubsim.a
+```
 
-每次实验记录 Git commit、H、TQ、round 数、组件版本和运行环境。H128 需要足够的文件描述符限制以及匹配的 gem5、NS-3-UB 和 Ramulator2 运行时。
+### 方式二：Ubuntu 本地安装
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+  python3 python3-pip python3-venv m4 scons git \
+  libzmq3-dev cppzmq-dev libspdlog-dev libfmt-dev libgtest-dev
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+./script/build_sims.sh build ummu_decoder global_address basicmem memstim
+```
+
+核心库构建成功后，`bin/libubsim.a` 应存在。需要完整联合仿真时，再按照 `docs/build_sims.md` 构建外部仿真器适配器。
+
+## 运行通信型 benchmark
+
+五个 benchmark 如下。
+
+| 类型 | 入口 | 支持规模 |
+| --- | --- | --- |
+| AllGather | `benchmark/collectives/run_ubsim_collective_scale.py --op allgather` | H2-H128 |
+| AllReduce | `benchmark/collectives/run_ubsim_collective_scale.py --op allreduce` | H2-H128 |
+| All-to-All | `benchmark/collectives/run_ubsim_collective_scale.py --op alltoall` | H2-H128 |
+| MoE Dispatch | `benchmark/run_ubsim_scale.py` | H2-H128 |
+| MoE Combine | `benchmark/run_ubsim_combine_scale.py` | H2-H128 |
+
+先构建需要的规模：
+
+```bash
+HOSTS_LIST="2 4 8 16 32 64 128" \
+  bash benchmark/collectives/build_collective_scale.sh
+HOSTS="2 4 8 16 32 64 128" bash benchmark/build_scale.sh
+HOSTS="2 4 8 16 32 64 128" bash benchmark/build_combine_scale.sh
+```
+
+运行示例：
+
+```bash
+python3 benchmark/collectives/run_ubsim_collective_scale.py --op allreduce --hosts 8
+python3 benchmark/run_ubsim_scale.py --hosts 8
+python3 benchmark/run_ubsim_combine_scale.py --hosts 8
+```
+
+运行前请确认 gem5、NS-3-UB、Ramulator2 已按文档构建，并为大规模运行设置足够的文件描述符限制。
+
+## 自己构建 benchmark
+
+通信型裸机 benchmark 使用 C 或 C++ 源文件、固定的启动协议和 UBSIM 配置生成器。推荐复制一个最接近的入口，然后完成以下步骤。
+
+1. 在 `benchmark/src/` 中定义通信协议和完成标记。
+2. 在对应的 `build_*.sh` 中为每个 `HOSTS` 生成二进制文件。
+3. 在运行器中生成节点、路由、拓扑和 UBSIM 配置。
+4. 运行 H2 小规模自检，再逐步扩大 `HOSTS`。
+5. 检查结果中的 `valid`、进程返回码和完成标记。
+
+更完整的安装、构建、验证和 benchmark 说明见 `docs/`。

@@ -9,7 +9,7 @@ UBSIM Sim 组件包括以下模块：
 | 组件 | 说明 | 依赖 |
 |------|------|------|
 | `ummu_decoder` | 统一内存管理单元解码器 | 无 |
-| `ga_adapter` | 全局地址适配器 | 无 |
+| `global_address` | 全局地址适配器 | 无 |
 | `basicmem` | 基础内存模拟器 | 无 |
 | `memstim` | 内存激励生成器 | 无 |
 | `ns3ub_adapter` | NS3-UB 适配器 | 无 |
@@ -40,7 +40,7 @@ UBSIM Sim 组件包括以下模块：
 ./script/build_sims.sh build ummu_decoder
 
 # 编译多个组件
-./script/build_sims.sh build ummu_decoder ga_adapter
+./script/build_sims.sh build ummu_decoder global_address
 
 # 编译全部组件
 ./script/build_sims.sh build all
@@ -57,8 +57,8 @@ UBSIM Sim 组件包括以下模块：
 # 编译 ummu_decoder
 ./sims/ummu_decoder/build.sh
 
-# 编译 ga_adapter
-./sims/ga_adapter/build.sh
+# 编译 global_address
+./sims/global_address/build.sh
 
 # 编译 basicmem
 ./sims/basicmem/build.sh
@@ -83,7 +83,7 @@ UBSIM Sim 组件包括以下模块：
 ```
 bin/
 ├── ummu_decoder
-├── ga_adapter
+├── global_address
 ├── basicmem
 ├── memstim
 ├── ramulator2_adapter
@@ -98,12 +98,12 @@ bin/
 logs/
 ├── build_20260421_110000/
 │   ├── ummu_decoder.log
-│   ├── ga_adapter.log
+│   ├── global_address.log
 │   ├── basicmem.log
 │   └── memstim.log
 ├── build_20260420_150000/
 │   ├── ummu_decoder.log
-│   └── ga_adapter.log
+│   └── global_address.log
 ```
 
 日志目录在首次编译时自动创建，包含时间戳便于追溯历史编译记录。

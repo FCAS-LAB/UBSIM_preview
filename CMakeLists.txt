@@ -25,4 +25,6 @@ find_package(fmt REQUIRED)
 
 add_subdirectory(src/adapter)
 add_subdirectory(sims)
-add_subdirectory(tests)
+if (EXISTS "${CMAKE_SOURCE_DIR}/tests/CMakeLists.txt")
+    add_subdirectory(tests)
+endif()

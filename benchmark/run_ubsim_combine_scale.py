@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run reverse-route MoE Combine on UBSIM OD for a power-of-two host count."""
+"""Run reverse-route MoE Combine on native UBSIM TQ for a power-of-two host count."""
 
 from __future__ import annotations
 

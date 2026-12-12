@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run page-addressed MoE Dispatch on UBSIM OD for a power-of-two host count."""
+"""Run page-addressed MoE Dispatch on native UBSIM TQ for a power-of-two host count."""
 
 from __future__ import annotations
 

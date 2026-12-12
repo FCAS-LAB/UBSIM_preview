@@ -15,7 +15,7 @@ LOG_DIR="${ROOT_PATH}/logs"
 # 组件列表
 COMPONENTS=(
     "ummu_decoder"
-    "ga_adapter"
+    "global_address"
     "basicmem"
     "memstim"
     "ns3ub_adapter"
@@ -26,7 +26,7 @@ COMPONENTS=(
 # 组件描述
 declare -A COMPONENT_DESC=(
     ["ummu_decoder"]="统一内存管理单元解码器"
-    ["ga_adapter"]="全局地址适配器"
+    ["global_address"]="全局地址管理器"
     ["basicmem"]="基础内存模拟器"
     ["memstim"]="内存激励生成器"
     ["ns3ub_adapter"]="NS3-UB 适配器"
@@ -153,7 +153,7 @@ function show_help() {
     echo ""
     echo "示例："
     echo "  $0 build ummu_decoder              # 编译单个组件"
-    echo "  $0 build ummu_decoder ga_adapter   # 编译多个组件"
+    echo "  $0 build ummu_decoder global_address   # 编译多个组件"
     echo "  $0 build all                       # 编译全部组件"
     echo "  $0 menu                            # 交互式选择"
 }

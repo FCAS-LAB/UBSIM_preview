@@ -1,1 +1,93 @@
-#!/usr/bin/env bash\nset -euo pipefail\n\nROOT="$(cd "$(dirname "$0")" && pwd)"\nBUILD_ROOT="${COLLECTIVE_BUILD_ROOT:-$ROOT/build_collective}"\nSIGNAL_MODE="${COLLECTIVE_SIGNAL_MODE:-doorbell}"\nif [[ "${COLLECTIVE_TRACE_PHASES:-0}" == "1" ]]; then\n    signal_flags+=( -DCOLLECTIVE_TRACE_PHASES )\nfi\n\nubsim_flags=()\n\nread -r -a hosts_list <<< "$HOSTS_LIST"\n\ncommon_flags=(\n    -O2 -ffp-contract=off -ffreestanding -fno-builtin\n    -fno-pie -fno-tree-vectorize -fno-lto\n    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables\n    -I"$ROOT/src"\n)\n\nfor op in allgather allreduce alltoall\ndo\n    case "$op" in\n        allgather) define=COLLECTIVE_ALLGATHER ;;\n        allreduce) define=COLLECTIVE_ALLREDUCE ;;\n        alltoall) define=COLLECTIVE_ALLTOALL ;;\n    esac\n    for hosts in "${hosts_list[@]}"\n    do\n        if (( hosts < 2 || (hosts & (hosts - 1)) != 0 )); then\n            echo "hosts must be a power of two >= 2: $hosts" >&2\n            exit 2\n        fi\n        required_page_size=$(( 0x800 + (hosts - 1) * 64 ))\n        page_size=0x1000\n        while (( page_size < required_page_size )); do\n            page_size=$((page_size * 2))\n        done\n        if [[ -n "$PAGE_SIZE_OVERRIDE" ]]; then\n            page_size=$((PAGE_SIZE_OVERRIDE))\n        fi\n        if (( page_size < required_page_size || (page_size & (page_size - 1)) != 0 )); then\n            echo "COLLECTIVE_MAILBOX_PAGE_SIZE is too small for H$hosts: $page_size" >&2\n            exit 2\n        fi\n        mailbox_size=$((hosts * hosts * page_size))\n        mailbox_end=$((0x70000000 + mailbox_size + page_size))\n        event_alias=0x71000000\n        if (( event_alias < mailbox_end )); then\n            event_alias=$(( (mailbox_end + page_size - 1) & ~(page_size - 1) ))\n        fi\n        common_out="$BUILD_ROOT/common/$op/h${hosts}"\n        ubsim_out="$BUILD_ROOT/ubsim/$op/h${hosts}_pair"\n        mkdir -p "$common_out" "$ubsim_out"\n\n        gcc "${common_flags[@]}" "${signal_flags[@]}" \\n            -D"$define" -DTOTAL_SHARDS="$hosts" \\n            -DCOLLECTIVE_MAILBOX_PAGE_SIZE="$page_size" \\n            -DCOLLECTIVE_EVENT_ALIAS_VADDR="$event_alias" \\n            -c "$ROOT/src/collective_kernel.c" -o "$common_out/kernel.o"\n        objdump -dr "$common_out/kernel.o" > "$common_out/kernel.disassembly.txt"\n        sha256sum "$common_out/kernel.o" > "$common_out/kernel.sha256"\n\n        for ((rank=0; rank<hosts; ++rank))\n        do\n            gcc "${common_flags[@]}" "${signal_flags[@]}" "${ubsim_flags[@]}" \\n                -static -nostdlib -nostartfiles \\n                -nodefaultlibs -no-pie -Wl,-e,_start -Wl,--build-id=none \\n                -D"$define" -DTOTAL_SHARDS="$hosts" \\n                -DCOLLECTIVE_MAILBOX_PAGE_SIZE="$page_size" \\n                -DCOLLECTIVE_EVENT_ALIAS_VADDR="$event_alias" \\n                -DDEFAULT_SHARD_ID="$rank" \\n                "$ROOT/src/ubsim_collective.c" "$common_out/kernel.o" \\n                -o "$ubsim_out/ubsim_rank${rank}"\n\n        done\n\n        if [[ "$SKIP_SELFTEST" != "1" ]]; then\n        gcc "${common_flags[@]}" "${signal_flags[@]}" "${ubsim_flags[@]}" \\n            -static -nostdlib -nostartfiles \\n            -nodefaultlibs -no-pie -Wl,-e,_start -Wl,--build-id=none \\n            -D"$define" -DTOTAL_SHARDS="$hosts" -DBENCH_SELFTEST \\n            -DCOLLECTIVE_MAILBOX_PAGE_SIZE="$page_size" \\n            -DCOLLECTIVE_EVENT_ALIAS_VADDR="$event_alias" \\n            "$ROOT/src/ubsim_collective.c" "$common_out/kernel.o" \\n            -o "$ubsim_out/selftest"\n        "$ubsim_out/selftest" > "$ubsim_out/selftest.txt"\n        fi\n\n        sha256sum "$ubsim_out"/ubsim_rank* > "$ubsim_out/sha256.txt"\n    done\ndone\n\n
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+BUILD_ROOT="${COLLECTIVE_BUILD_ROOT:-$ROOT/build_collective}"
+SIGNAL_MODE="${COLLECTIVE_SIGNAL_MODE:-doorbell}"
+if [[ "${COLLECTIVE_TRACE_PHASES:-0}" == "1" ]]; then
+    signal_flags+=( -DCOLLECTIVE_TRACE_PHASES )
+fi
+
+ubsim_flags=()
+
+read -r -a hosts_list <<< "$HOSTS_LIST"
+
+common_flags=(
+    -O2 -ffp-contract=off -ffreestanding -fno-builtin
+    -fno-pie -fno-tree-vectorize -fno-lto
+    -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables
+    -I"$ROOT/src"
+)
+
+for op in allgather allreduce alltoall
+do
+    case "$op" in
+        allgather) define=COLLECTIVE_ALLGATHER ;;
+        allreduce) define=COLLECTIVE_ALLREDUCE ;;
+        alltoall) define=COLLECTIVE_ALLTOALL ;;
+    esac
+    for hosts in "${hosts_list[@]}"
+    do
+        if (( hosts < 2 || (hosts & (hosts - 1)) != 0 )); then
+            echo "hosts must be a power of two >= 2: $hosts" >&2
+            exit 2
+        fi
+        required_page_size=$(( 0x800 + (hosts - 1) * 64 ))
+        page_size=0x1000
+        while (( page_size < required_page_size )); do
+            page_size=$((page_size * 2))
+        done
+        if [[ -n "$PAGE_SIZE_OVERRIDE" ]]; then
+            page_size=$((PAGE_SIZE_OVERRIDE))
+        fi
+        if (( page_size < required_page_size || (page_size & (page_size - 1)) != 0 )); then
+            echo "COLLECTIVE_MAILBOX_PAGE_SIZE is too small for H$hosts: $page_size" >&2
+            exit 2
+        fi
+        mailbox_size=$((hosts * hosts * page_size))
+        mailbox_end=$((0x70000000 + mailbox_size + page_size))
+        event_alias=0x71000000
+        if (( event_alias < mailbox_end )); then
+            event_alias=$(( (mailbox_end + page_size - 1) & ~(page_size - 1) ))
+        fi
+        common_out="$BUILD_ROOT/common/$op/h${hosts}"
+        ubsim_out="$BUILD_ROOT/ubsim/$op/h${hosts}_pair"
+        mkdir -p "$common_out" "$ubsim_out"
+
+        gcc "${common_flags[@]}" "${signal_flags[@]}" \
+            -D"$define" -DTOTAL_SHARDS="$hosts" \
+            -DCOLLECTIVE_MAILBOX_PAGE_SIZE="$page_size" \
+            -DCOLLECTIVE_EVENT_ALIAS_VADDR="$event_alias" \
+            -c "$ROOT/src/collective_kernel.c" -o "$common_out/kernel.o"
+        objdump -dr "$common_out/kernel.o" > "$common_out/kernel.disassembly.txt"
+        sha256sum "$common_out/kernel.o" > "$common_out/kernel.sha256"
+
+        for ((rank=0; rank<hosts; ++rank))
+        do
+            gcc "${common_flags[@]}" "${signal_flags[@]}" "${ubsim_flags[@]}" \
+                -static -nostdlib -nostartfiles \
+                -nodefaultlibs -no-pie -Wl,-e,_start -Wl,--build-id=none \
+                -D"$define" -DTOTAL_SHARDS="$hosts" \
+                -DCOLLECTIVE_MAILBOX_PAGE_SIZE="$page_size" \
+                -DCOLLECTIVE_EVENT_ALIAS_VADDR="$event_alias" \
+                -DDEFAULT_SHARD_ID="$rank" \
+                "$ROOT/src/ubsim_collective.c" "$common_out/kernel.o" \
+                -o "$ubsim_out/ubsim_rank${rank}"
+
+        done
+
+        if [[ "$SKIP_SELFTEST" != "1" ]]; then
+        gcc "${common_flags[@]}" "${signal_flags[@]}" "${ubsim_flags[@]}" \
+            -static -nostdlib -nostartfiles \
+            -nodefaultlibs -no-pie -Wl,-e,_start -Wl,--build-id=none \
+            -D"$define" -DTOTAL_SHARDS="$hosts" -DBENCH_SELFTEST \
+            -DCOLLECTIVE_MAILBOX_PAGE_SIZE="$page_size" \
+            -DCOLLECTIVE_EVENT_ALIAS_VADDR="$event_alias" \
+            "$ROOT/src/ubsim_collective.c" "$common_out/kernel.o" \
+            -o "$ubsim_out/selftest"
+        "$ubsim_out/selftest" > "$ubsim_out/selftest.txt"
+        fi
+
+        sha256sum "$ubsim_out"/ubsim_rank* > "$ubsim_out/sha256.txt"
+    done
+done

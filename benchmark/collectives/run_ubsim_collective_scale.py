@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run an isolated collective benchmark on UBSIM OD."""
+"""Run an isolated collective benchmark on native UBSIM TQ."""
 
 from __future__ import annotations
 
