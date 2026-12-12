@@ -4,6 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 BUILD_ROOT="${COLLECTIVE_BUILD_ROOT:-$ROOT/build_collective}"
 SIGNAL_MODE="${COLLECTIVE_SIGNAL_MODE:-doorbell}"
+PAGE_SIZE_OVERRIDE="${PAGE_SIZE_OVERRIDE:-${COLLECTIVE_MAILBOX_PAGE_SIZE:-}}"
+SKIP_SELFTEST="${SKIP_SELFTEST:-0}"
+signal_flags=()
 if [[ "${COLLECTIVE_TRACE_PHASES:-0}" == "1" ]]; then
     signal_flags+=( -DCOLLECTIVE_TRACE_PHASES )
 fi
