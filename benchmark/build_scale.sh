@@ -81,5 +81,4 @@ do
 done
 
 echo "MOE_DISPATCH_SCALE_BUILD=PASS"
-
 \n

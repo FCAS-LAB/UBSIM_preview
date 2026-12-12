@@ -78,5 +78,4 @@ do
 done
 
 echo "MOE_COMBINE_SCALE_BUILD=PASS"
-
 \n
