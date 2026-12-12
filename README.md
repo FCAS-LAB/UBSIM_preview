@@ -13,7 +13,7 @@ UBSIM_Preview 是一个独立的 UBSIM TQ 预览库，保留一阶段的 10 个 
 
 - `benchmark/` 通信型 H128 入口和运行器。
 - `benchmarks/compute_weak_h32_20261123/` 计算型 H32 入口。
-- `benchmarks/communication_rounds/` 通信型多 round 用例。
+- `benchmark/collectives/`、`benchmark/runtime/` 通信型多 round 用例。
 - `sims/` gem5、NS-3-UB、Ramulator2 和 UBSIM 适配器源码。
 - `example/` 配置模板。
 - `docs/` 构建说明。
