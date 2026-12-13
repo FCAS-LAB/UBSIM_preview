@@ -46,9 +46,7 @@ def runtime_env() -> dict[str, str]:
         compat / "py39_runtime/usr/lib",
         compat / "py39_runtime/usr/lib/x86_64-linux-gnu",
         compat / "compat_devs/usr/lib/x86_64-linux-gnu",
-        compat / "build_odtest_libs",
         UBSIM / "sims/ns-3-ub/build-h64/lib",
-        UBSIM / "sims/ns-3-ub/build-odtest/lib",
         UBSIM / "sims/ns-3-ub/build/lib",
         UBSIM / "local_lib",
     ]
@@ -88,7 +86,6 @@ def ns3_wrapper_path() -> Path:
                 candidate
                 for candidate in [
                     UBSIM / "sims/ns-3-ub/build-h64/scratch/ns3.44-ub-ubsim-host-default",
-                    UBSIM / "sims/ns-3-ub/build-odtest/scratch/ns3.44-ub-ubsim-host-default",
                     UBSIM / "sims/ns-3-ub/build/scratch/ns3.44-ub-ubsim-host-default",
                 ]
                 if candidate.exists()
