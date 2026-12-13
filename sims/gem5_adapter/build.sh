@@ -9,7 +9,6 @@ set -e
 ADAPTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${ADAPTER_DIR}/../.." && pwd)"
 GEM5_DIR="$(cd "${ADAPTER_DIR}/.." && pwd)/gem5"
-REPO="https://github.com/gem5/gem5.git"
 
 # 示例程序路径
 SAMPLE_SRC="${ADAPTER_DIR}/gem5_hello.c"
@@ -17,9 +16,8 @@ SAMPLE_BIN_DIR="${ADAPTER_DIR}/bin"
 SAMPLE_OUT="${SAMPLE_BIN_DIR}/gem5_hello"
 
 # gem5 编译配置
-GEM5_TAG="v24.1.0.3"
 TARGET_ARCH="X86"
-NPROC=$(nproc)
+NPROC="${JOBS:-$(nproc)}"
 
 # ==========================================
 # 2. 功能函数定义
@@ -28,18 +26,9 @@ function sync_files() {
     echo "--- 同步适配器文件 ---"
 
     if [ ! -f "$GEM5_DIR/SConstruct" ]; then
-        rm -rf "$GEM5_DIR"
-        echo "正在克隆 gem5 ${GEM5_TAG}..."
-        if ! git clone --branch "$GEM5_TAG" --depth 1 "$REPO" "$GEM5_DIR"; then
-            echo "网络克隆失败，尝试使用容器内置 gem5 源码..."
-            for candidate in /workspace/gem5 /root/Projects/gem5; do
-                if [ -f "$candidate/SConstruct" ]; then
-                    cp -a "$candidate" "$GEM5_DIR"
-                    echo "已复制内置 gem5: $candidate"
-                    break
-                fi
-            done
-        fi
+        echo "正在从网络初始化固定版本的 gem5 子模块..."
+        git -C "$ROOT_DIR" -c protocol.file.allow=never \
+            submodule update --init --recursive -- sims/gem5
 
         if [ ! -f "$GEM5_DIR/SConstruct" ]; then
             echo "错误: 未能获取 gem5 源码。"
@@ -47,7 +36,7 @@ function sync_files() {
         fi
     fi
 
-    # 应用 gem5 适配器补丁。内置镜像可能是新版 gem5，所以允许带 offset/fuzz 应用。
+    # 应用固定版本 gem5 的 UBSIM 适配器补丁。
     PATCH_FILE="${ADAPTER_DIR}/gem5_adapter.patch"
     if [ ! -f "$PATCH_FILE" ]; then
         echo "警告: 未找到补丁文件 $PATCH_FILE。"
@@ -70,6 +59,17 @@ function sync_files() {
         echo "补丁应用完成。"
     else
         echo "gem5 适配器补丁已存在，跳过。"
+    fi
+
+    # cache-clean 使用读权限检查，但完成回调须保留 CPU 发起时的访问类型。
+    local compat_patch="${ADAPTER_DIR}/cache_clean_translation.patch"
+    if git -C "$GEM5_DIR" apply --check "$compat_patch" 2>/dev/null; then
+        git -C "$GEM5_DIR" apply "$compat_patch"
+    elif git -C "$GEM5_DIR" apply --reverse --check "$compat_patch" 2>/dev/null; then
+        echo "CLFLUSH 翻译兼容补丁已存在，跳过。"
+    else
+        echo "错误: CLFLUSH 翻译兼容补丁无法应用，请检查 gem5 版本与本地变更。"
+        exit 1
     fi
 
     # 创建一个完全独立的ubsim目录

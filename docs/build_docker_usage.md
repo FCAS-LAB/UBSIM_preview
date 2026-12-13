@@ -1,62 +1,105 @@
-# Docker 环境
+# UBSIM Docker 环境
 
-Docker 环境用于提供一致的 Ubuntu 24.04、编译器、CMake、ZeroMQ 和 Python 依赖。cppzmq 的头文件随仓库提供，因此镜像构建阶段不需要访问 GitHub。镜像会在构建阶段编译 UBSIM 核心库，外部仿真器按需构建。
+使用 Docker 构建开发环境，在容器中编译仿真器并运行通信测试。以下主机命令在项目根目录执行。
 
-## 前置条件
+---
 
-- Docker Engine
-- Docker Compose v2
-- 可以访问 Ubuntu 镜像和 Ubuntu 软件源
-- 如果所在网络需要代理，设置 `HTTP_PROXY` 和 `HTTPS_PROXY`
+## 快速开始 (Quick Start)
 
-## 构建镜像
-
-在仓库根目录执行：
+### 1. 构建镜像
 
 ```bash
-./script/build_docker.sh
+bash script/build_docker.sh
 ```
 
-也可以指定镜像标签：
+默认镜像名称为 `ubsim-preview:dev`。
+
+### 2. 启动开发容器
+
+在 Linux 普通用户终端执行：
 
 ```bash
-./script/build_docker.sh --tag ubsim-preview:test
+mkdir -p "${UBSIM_WORKSPACE:-$HOME/UBSIM_Workspace}"
+docker compose run --rm --user "$(id -u):$(id -g)" \
+  --env USER="$(id -un)" \
+  --env GIT_CONFIG_GLOBAL=/tmp/ubsim-gitconfig \
+  --env XDG_CACHE_HOME=/tmp/ubsim-cache ubsim-preview
 ```
 
-如果 Docker Hub 在当前网络不可用，可以把 `--base` 指向本机已有的 Ubuntu 基础镜像或可访问的镜像源。
+### 3. 编译与测试
+
+在容器的 `/workspace` 目录执行 [组件构建](build_sims.md) 和 [测试操作](testing.md) 中的命令。
+
+---
+
+## 镜像构建参数
+
+| 参数名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--tag` | `ubsim-preview:dev` | 输出镜像名称 |
+| `--base` | `ubuntu:24.04` | Ubuntu 基础镜像 |
+
+指定镜像名称：
 
 ```bash
-./script/build_docker.sh --base ubuntu:22.04 --tag ubsim-preview:test
+bash script/build_docker.sh --tag ubsim-preview:dev --base ubuntu:24.04
 ```
 
-脚本完成后，镜像中应包含 `/workspace/bin/libubsim.a`。
-
-## 启动开发容器
+通过 Compose 构建：
 
 ```bash
-docker compose run --rm ubsim-preview
+docker compose build ubsim-preview
 ```
 
-Compose 会把当前仓库挂载到 `/workspace`，容器中的构建产物和日志会保留在当前目录。
+## 目录挂载
 
-## 验证安装
+| 宿主机路径 | 容器路径 | 用途 |
+| --- | --- | --- |
+| 项目根目录 | `/workspace` | 编辑源码、编译核心库与仿真器 |
+| `${UBSIM_WORKSPACE:-$HOME/UBSIM_Workspace}` | `/workspace-output` | 保存日志和 benchmark 产物 |
 
-容器内执行：
+容器内使用 `UBSIM_WORKSPACE=/workspace-output`。在容器中编辑 `/workspace` 下的文件后，宿主机对应文件同步修改。
+
+指定宿主机工作目录：
 
 ```bash
-test -f bin/libubsim.a
-test -x script/build_sims.sh
-python3 benchmark/collectives/run_ubsim_collective_scale.py --help
+export UBSIM_WORKSPACE="$HOME/UBSIM_Workspace"
+mkdir -p "$UBSIM_WORKSPACE"
 ```
 
-三个命令都成功返回，说明核心库、构建脚本和 benchmark 运行器已准备好。完整 benchmark 还需要构建 gem5、NS-3-UB 和 Ramulator2 适配器。
+## 修改后重新构建
 
-## 构建外部仿真器
-
-在容器内执行：
+修改核心库代码后执行：
 
 ```bash
-./script/build_sims.sh build gem5_adapter ramulator2_adapter ns3ub_adapter
+bash script/build_and_test.sh
 ```
 
-这些组件需要下载第三方源码并进行本地编译，耗时和磁盘占用明显高于核心库构建。
+修改适配器后，使用 `bash script/build_sims.sh build <组件名称>` 重新构建，具体命令见 [组件构建](build_sims.md)。修改镜像依赖后，重新执行 `bash script/build_docker.sh` 并启动容器。
+
+## 网络代理
+
+在主机设置 `HTTP_PROXY`、`HTTPS_PROXY` 后构建镜像。运行时传入代理：
+
+```bash
+docker compose run --rm --user "$(id -u):$(id -g)" \
+  --env USER="$(id -un)" \
+  --env GIT_CONFIG_GLOBAL=/tmp/ubsim-gitconfig \
+  --env XDG_CACHE_HOME=/tmp/ubsim-cache \
+  --env HTTP_PROXY --env HTTPS_PROXY --env http_proxy --env https_proxy \
+  ubsim-preview
+```
+
+代理监听 Linux 主机回环地址时，使用 host 网络启动：
+
+```bash
+docker run --rm -it --network host \
+  --user "$(id -u):$(id -g)" --env USER="$(id -un)" \
+  --env GIT_CONFIG_GLOBAL=/tmp/ubsim-gitconfig \
+  --env XDG_CACHE_HOME=/tmp/ubsim-cache \
+  --env HTTP_PROXY --env HTTPS_PROXY --env http_proxy --env https_proxy \
+  --env UBSIM_WORKSPACE=/workspace-output \
+  --mount "type=bind,src=$PWD,dst=/workspace" \
+  --mount "type=bind,src=${UBSIM_WORKSPACE:-$HOME/UBSIM_Workspace},dst=/workspace-output" \
+  --workdir /workspace --entrypoint bash ubsim-preview:dev
+```

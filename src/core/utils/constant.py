@@ -7,6 +7,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+import os
 from rich.console import Console
 
 
@@ -23,14 +24,15 @@ class Constant:
     REPORTS_DIR_NAME = "reports"
 
     # Log日志输出目录，包括仿真器日志和Manager日志
-    LOG_DIR = BASE_DIR / LOG_DIR_NAME
+    WORKSPACE = Path(os.environ.get("UBSIM_WORKSPACE", str(Path.home() / "UBSIM_Workspace"))).expanduser().resolve()
+    LOG_DIR = Path(os.environ.get("UBSIM_LOG_ROOT", str(WORKSPACE / LOG_DIR_NAME))).expanduser().resolve()
 
     # 时间戳格式
     TIMESTAMP_FORMAT = "%Y%m%d_%H%M%S"
     TIMESTAMP_FORMAT_WITH_MICRO = "%Y%m%d_%H%M%S_%f"
 
     _timestamp = datetime.utcnow().strftime(TIMESTAMP_FORMAT_WITH_MICRO)
-    CUR_LOG_DIR = BASE_DIR / LOG_DIR_NAME / _timestamp
+    CUR_LOG_DIR = LOG_DIR / _timestamp
 
     # 根临时目录，用于存放socket等对文件路径长度要求严格的文件
     ROOT_TMP_DIR = "/tmp"

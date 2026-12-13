@@ -246,7 +246,7 @@ bool UbMemoryManager::InitializeUbsimMemDev_()
                       << " src=" << it->second.src << " dst=" << it->second.dst << std::endl;
             NS_LOG_DEBUG("Received WRITE_RESP: req_id=" << req_id);
             if (it->second.type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE)) {
-                RememberCommittedStore(it->second.dst, it->second.address, it->second.packet);
+                RememberCommittedStore(it->second.dst, it->second.address, it->second.writePayload);
                 MarkWriteCompleted(it->second.src, it->second.dst, it->second.address);
             }
             if (it->second.taskId != 0) {
@@ -304,7 +304,7 @@ bool UbMemoryManager::InitializeUbsimMemDev_()
                 CompleteTask(currentId, data);
                 return;
             }
-            ubFunc->PushLdstTask(srcNodeId, destNodeId, data->GetSize(), addr, currentId, UbMemOperationType::STORE, threadId);
+            ubFunc->PushLdstTask(srcNodeId, destNodeId, data->GetSize(), addr, currentId, UbMemOperationType::STORE, threadId, data);
         });
         // 同时m_upperDev配置为自身，通过自身的mem_port返回消息
         m_upperDev = m_memDev;
@@ -386,7 +386,7 @@ bool UbMemoryManager::InitializeUbsimUpperDev_()
         if (data && data->GetSize() > 0) {
             g_remoteStorePayloads[StorePayloadKey(srcNodeId, destNodeId, addr, data->GetSize())] = data->Copy();
         }
-        ubFunc->PushLdstTask(srcNodeId, destNodeId, data->GetSize(), addr, currentId, UbMemOperationType::STORE, threadId);
+        ubFunc->PushLdstTask(srcNodeId, destNodeId, data->GetSize(), addr, currentId, UbMemOperationType::STORE, threadId, data);
     });
     return m_upperDev->init("mem-" + std::to_string(m_deviceNodes + m_node->GetId()));
 }
@@ -529,13 +529,15 @@ void UbMemoryManager::ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t
 
 void UbMemoryManager::ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t virtualAddress, uint32_t src, uint32_t dst, Ptr<Packet> packet, Callback<void, Ptr<Packet>> callback, uint32_t taskId)
 {
-
+    // The callback packet's UID indexes UbApiLdst's response context. Keep it
+    // intact while carrying the memory write bytes in a separate packet.
+    Ptr<Packet> writePayload = packet;
     if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE) && size > 0 && (!packet || packet->GetSize() == 0)) {
         auto payloadIt = g_remoteStorePayloads.find(StorePayloadKey(src, dst, virtualAddress, size));
         if (payloadIt != g_remoteStorePayloads.end()) {
-            packet = payloadIt->second->Copy();
+            writePayload = payloadIt->second->Copy();
             g_remoteStorePayloads.erase(payloadIt);
-            NS_LOG_DEBUG("Recovered remote STORE payload: size=" << packet->GetSize()
+            NS_LOG_DEBUG("Recovered remote STORE payload: size=" << writePayload->GetSize()
                          << " src=" << src << " dst=" << dst
                          << " addr=0x" << std::hex << std::uppercase << virtualAddress << std::dec);
         }
@@ -571,8 +573,8 @@ void UbMemoryManager::ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t
     }
 
     if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE) &&
-        IsMailboxShadowAddress(virtualAddress) && packet && packet->GetSize() > 0) {
-        RememberCommittedStore(dst, virtualAddress, packet);
+        IsMailboxShadowAddress(virtualAddress) && writePayload && writePayload->GetSize() > 0) {
+        RememberCommittedStore(dst, virtualAddress, writePayload);
         MarkWriteCompleted(src, dst, virtualAddress);
         NS_LOG_UNCOND("OD_STORE_SHADOW_FAST node=" << (m_node ? m_node->GetId() : 0)
                       << " src=" << src << " dst=" << dst
@@ -595,6 +597,7 @@ void UbMemoryManager::ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t
     context.src = src;
     context.dst = dst;
     context.packet = packet;
+    context.writePayload = writePayload;
     context.callback = callback;
     context.taskId = taskId;
     m_requestContexts[req_id] = context;
@@ -614,7 +617,7 @@ void UbMemoryManager::ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t
             NS_LOG_DEBUG("Sending READ_REQ: req_id=" << req_id << ", src=" << src << ", dst=" << dst << ", size=" << size << ", address=" << virtualAddress);
         }
     } else if (type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE)) { // 写请求
-        bool ok = m_memDev->SendWriteReq(req_id, static_cast<uint16_t>(src), static_cast<uint16_t>(dst), virtualAddress, packet, false);
+        bool ok = m_memDev->SendWriteReq(req_id, static_cast<uint16_t>(src), static_cast<uint16_t>(dst), virtualAddress, writePayload, false);
         if (!ok) {
             NS_LOG_WARN("MemDev busy, queuing WRITE_REQ: req_id=" << req_id);
             m_pendingRequests.push(req_id);
@@ -643,7 +646,7 @@ void UbMemoryManager::ProcessPendingRequests_()
         if (context.type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_READ)) {
             sent = m_memDev->SendReadReq(req_id, static_cast<uint16_t>(context.src), static_cast<uint16_t>(context.dst), context.address, context.size);
         } else if (context.type == static_cast<uint8_t>(TaOpcode::TA_OPCODE_WRITE)) {
-            sent = m_memDev->SendWriteReq(req_id, static_cast<uint16_t>(context.src), static_cast<uint16_t>(context.dst), context.address, context.packet, false);
+            sent = m_memDev->SendWriteReq(req_id, static_cast<uint16_t>(context.src), static_cast<uint16_t>(context.dst), context.address, context.writePayload, false);
         }
         if (sent) {
             NS_LOG_DEBUG("Sent pending request: req_id=" << req_id);

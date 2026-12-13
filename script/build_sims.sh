@@ -10,7 +10,8 @@ set -o pipefail
 # ==========================================
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_PATH="$(cd "$SCRIPT_DIR/.." && pwd)"
-LOG_DIR="${ROOT_PATH}/logs"
+WORKSPACE="${UBSIM_WORKSPACE:-$HOME/UBSIM_Workspace}"
+LOG_DIR="${UBSIM_LOG_ROOT:-${WORKSPACE}/logs}"
 
 # 组件列表
 COMPONENTS=(

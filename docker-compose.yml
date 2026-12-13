@@ -4,12 +4,16 @@ services:
       context: .
       dockerfile: script/build_docker/Dockerfile
       args:
+        UBUNTU_BASE: ${UBUNTU_BASE:-ubuntu:24.04}
         HTTP_PROXY: ${HTTP_PROXY:-}
         HTTPS_PROXY: ${HTTPS_PROXY:-}
-    image: ubsim-preview:dev
+    image: ${UBSIM_IMAGE:-ubsim-preview:dev}
     working_dir: /workspace
+    environment:
+      UBSIM_WORKSPACE: /workspace-output
     volumes:
       - .:/workspace
+      - ${UBSIM_WORKSPACE:-${HOME}/UBSIM_Workspace}:/workspace-output
     stdin_open: true
     tty: true
     entrypoint: ["bash"]

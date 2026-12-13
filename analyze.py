@@ -11,7 +11,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="UBSIM Analyzer module")
     parser.add_argument('-i', '--input-dir', type=str, default=None, required=False,
-                        help='Directory containing log files (default: latest folder under logs/).')
+                        help='Directory containing log files (default: latest folder under UBSIM_LOG_ROOT).')
     parser.add_argument('-r', '--rate', type=str, default="1000000ps", required=False,
                         help='Time window size for periodic statistics (default: 1000000ps).')
     parser.add_argument('-s', '--simulator', type=str, nargs='+', required=True,
@@ -22,7 +22,8 @@ if __name__ == "__main__":
         from src.core.workflows.analyze import _get_latest_logs_dir
         input_dir = _get_latest_logs_dir()
         if input_dir is None:
-            raise FileNotFoundError("Expected logs directory structure: logs/<timestamp_folder>/")
+            from src.core.utils.constant import constant
+            raise FileNotFoundError(f"Expected logs directory structure: {constant.LOG_DIR}/<timestamp_folder>/")
         args.input_dir = str(input_dir)
     else:
         args.input_dir = str(Path(args.input_dir).resolve())

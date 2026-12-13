@@ -1,111 +1,95 @@
-# GA与UMMU-Decoder模块文档
+# UBSIM GA 与 UMMU-Decoder
 
-## 功能概述
-
-本模块实现分布式内存系统的地址管理和路由功能，包含两个核心组件：
-
-| 组件 | 定位 | 核心功能 |
-|------|------|----------|
-| **GA (Global Address Adapter)** | 全局地址管理器 | 内存分配、地址翻译、跨节点内存借用 |
-| **UMMU-Decoder** | 地址转义与路由 | 出口地址转义、输入地址转义 |
+配置全局地址管理和地址转换组件，并连接计算、网络与内存仿真器。以下命令在项目根目录执行。
 
 ---
 
-## GA模块
+## 快速开始 (Quick Start)
 
-### 功能描述
+### 1. 编译组件
 
-GA是全局地址管理组件，负责：
-- 管理多节点物理内存池
-- 虚拟地址到物理地址的翻译
-- 内存分配（本地优先，不足时跨节点借用）
-- 内存释放（自动定位目标节点）
+完成 [环境准备](../env_setup.md) 后执行：
 
-### 命令行参数
+```bash
+bash script/build_sims.sh build global_address ummu_decoder
+```
 
-| 参数 | 说明 | 示例 |
-|------|------|------|
-| `--nodes` | 节点数量，也是端口数量(mem-0到mem-{N-1}) | `--nodes=2` |
-| `--capacity` | 每个节点的物理内存容量（字节） | `--capacity=445184` |
-| `--threshold` | 内存使用率阈值(0.0~1.0)，超过时尝试跨节点分配 | `--threshold=0.5` |
+### 2. 查看启动参数
 
-### 配置示例
+```bash
+bin/global_address --help
+bin/ummu_decoder --help
+```
+
+### 3. 运行配置
+
+按下方参数填写联合仿真 JSON，然后指定配置文件启动：
+
+```bash
+python3 simulate.py -i path/to/config.json
+```
+
+---
+
+## GA 参数
+
+| 参数名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--nodes` | `2` | 节点数量 |
+| `--capacity` | `1GB` | 每个节点的容量，输入单位为 Byte |
+| `--threshold` | `0.8` | 内存使用率阈值 |
+| `--latency` | `1000` | 访问延迟，单位 ps |
+
+在 `simulators` 中添加 GA 实例：
 
 ```json
 {
-  "simulators": {
-    "ga-0": {
-      "binary": "./bin/global_address",
-      "args": "--nodes=2 --capacity=445184 --threshold=0.5"
-    }
+  "ga-0": {
+    "host": "local",
+    "binary": "./bin/global_address",
+    "args": "--nodes=2 --capacity=1073741824 --threshold=0.8"
   }
 }
 ```
 
-### 内部机制
+## UMMU-Decoder 参数
 
-1. **内存分配策略**：本地节点使用率低于threshold时本地分配，否则从其他节点借用
-2. **懒加载**：首次访问未映射地址时会尝试分配物理内存
-3. **地址映射**：维护v2p和p2v双向映射表
+| 参数名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--node-id` | `0` | 节点编号 |
 
----
-
-## UMMU-Decoder模块
-
-### 功能描述
-
-UMMU-Decoder是独立的内存管理单元，实现双向地址转义：
-
-| 方向 | 功能 | 说明 |
-|------|------|------|
-| **Decoder（出口转义）** | 应用 → 网络 | 接收应用虚拟地址，查询GA获取物理地址和目标节点，根据目标节点决定路由到Ramulator(本地)或NS3-UB(远端) |
-| **UMMU（输入转义）** | 网络 → 应用 | 接收Ramulator/NS3-UB的响应，翻译为目标虚拟地址返回给应用 |
-
-### 命令行参数
-
-| 参数 | 说明 | 示例 |
-|------|------|------|
-| `--node-id` | 节点ID，用于标识当前UMMU实例 | `--node-id=0` |
-
-### 端口连接
-
-UMMU-Decoder提供4个端口，连接关系固定：
-
-| 端口索引 | 连接对象 | 说明 |
-|----------|----------|------|
-| 0 | 应用（Gem5） | 一对一连接，接收内存请求 |
-| 1 | GA | 查询全局地址表 |
-| 2 | Ramulator实例 | 本地内存访问 |
-| 3 | NS3-UB实例 | 远端内存访问（网络传输） |
-
-
-### 缓存机制
-
-UMMU-Decoder维护地址缓存（缓存GA表项），避免频繁查询GA。缓存键为页对齐的虚拟地址。
-
-### 配置示例
+在 `simulators` 中添加实例：
 
 ```json
 {
-  "simulators": {
-    "ummu-0": {
-      "binary": "./bin/ummu_decoder",
-      "args": "--node-id=0"
-    },
-    "ummu-1": {
-      "binary": "./bin/ummu_decoder",
-      "args": "--node-id=1"
-    }
-  },
+  "ummu-0": {
+    "host": "local",
+    "binary": "./bin/ummu_decoder",
+    "args": "--node-id=0"
+  }
+}
+```
+
+## 端口连接
+
+| UMMU-Decoder 端口 | 连接对象 |
+| --- | --- |
+| `0` | gem5 |
+| `1` | GA |
+| `2` | 本地内存仿真器 |
+| `3` | NS-3-UB |
+
+单节点的连接设置示例：
+
+```json
+{
   "connections": [
     ["gem5-0", 0, "ummu-0", 0],
-    ["ummu-0", 1, "ga-0", 0, {"sync_mode": "false"}],
+    ["ummu-0", 1, "ga-0", 0, {"sync_mode": "disabled"}],
     ["ummu-0", 2, "ramulator-0", 0],
-    ["ummu-0", 3, "ns3ub-0", 0],
-    ["gem5-1", 0, "ummu-1", 0],
-    ["ummu-1", 1, "ga-0", 1, {"sync_mode": "false"}],
-    ["ummu-1", 2, "ramulator-1", 0],
-    ["ummu-1", 3, "ns3ub-0", 1]
+    ["ummu-0", 3, "ns3ub-0", 0]
   ]
 }
 ```
+
+扩展节点时，设置对应的 `--node-id`，并连接 GA 和网络实例的相应端口。完整字段说明见 [联合仿真配置](config_manager.md)。

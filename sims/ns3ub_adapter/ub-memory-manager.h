@@ -64,6 +64,7 @@ namespace ns3 {
             uint32_t src;
             uint32_t dst;
             Ptr<Packet> packet;
+            Ptr<Packet> writePayload;
             Callback<void, Ptr<Packet>> callback;
             uint32_t taskId = 0;
         };

@@ -22,11 +22,11 @@ from src.core.utils.logger import get_logger
 logger = get_logger("workflows.analyze")
 
 
-def _get_latest_logs_dir(base_dir: str = constant.LOG_DIR_NAME) -> Path:
+def _get_latest_logs_dir(base_dir: str | Path = constant.LOG_DIR) -> Path:
     """
     获取logs目录下最新创建的日志目录（排除build开头的目录）。
 
-    :param base_dir: 日志根目录路径，默认为"logs"
+    :param base_dir: 日志根目录路径，默认使用配置的外部日志目录
     :return: 最新目录的Path对象，如果不存在则返回None
     """
     logs_path = Path(base_dir)
@@ -50,7 +50,7 @@ def _get_default_input_directory() -> Path:
     """
     input_dir = _get_latest_logs_dir()
     if input_dir is None:
-        raise FileNotFoundError("Expected logs directory structure: logs/<timestamp_folder>/")
+        raise FileNotFoundError(f"Expected logs directory structure: {constant.LOG_DIR}/<timestamp_folder>/")
     return input_dir
 
 

@@ -1,0 +1,3 @@
+add_subdirectory(common)
+add_subdirectory(global_address)
+add_subdirectory(ummu_decoder)

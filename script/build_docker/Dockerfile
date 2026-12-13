@@ -18,6 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-venv \
     python3-dev \
     git \
+    patch \
     curl \
     m4 \
     scons \
@@ -25,6 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libspdlog-dev \
     libfmt-dev \
     libgtest-dev \
+    libyaml-cpp-dev \
     && rm -rf /var/lib/apt/lists/*
 
 COPY third_party/cppzmq/zmq.hpp /usr/local/include/zmq.hpp
@@ -35,13 +37,6 @@ RUN python3 -m venv /opt/venv && \
     /opt/venv/bin/pip install --no-cache-dir -r /tmp/ubsim-preview-requirements.txt
 ENV PATH="/opt/venv/bin:${PATH}"
 
-COPY . /workspace
-RUN find /workspace -type f -name '*.sh' -exec sed -i 's/\r$//' {} + && \
-    cmake -S /workspace -B /workspace/build \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_RUNTIME_OUTPUT_DIRECTORY=/workspace/bin \
-      -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY=/workspace/bin \
-      -DCMAKE_LIBRARY_OUTPUT_DIRECTORY=/workspace/bin && \
-    cmake --build /workspace/build --target ubsim --parallel
+# Source code is bind-mounted by Compose and built inside the running container.
 
 CMD ["bash"]

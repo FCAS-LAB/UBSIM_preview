@@ -1,0 +1,7 @@
+add_ubsim_test(base_port_tests port/base_port_tests.cc)
+add_ubsim_test(message_header_tests message/message_header_tests.cc)
+add_ubsim_test(port_params_loader_tests utils/port_params_loader_tests.cc)
+
+add_ubsim_test(memory_message_tests message/memory_message_tests.cc)
+add_ubsim_test(memory_message_names_tests message/memory_message_names_tests.cc)
+add_ubsim_test(memory_port_tests port/memory_port_tests.cc)

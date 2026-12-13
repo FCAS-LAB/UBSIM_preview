@@ -1,88 +1,62 @@
-# Ramulator2 适配器
+# UBSIM Ramulator2 适配器
 
-本目录包含将 Ramulator2 内存仿真器接入 UBSIM 内存仿真框架的适配器组件。通过该适配器，UBSIM 可以将内存访问请求转发给 Ramulator2 进行精确的内存时序仿真。
+使用 Ramulator2 设置 DRAM 类型、控制器和地址映射，并接收 UBSIM 内存访问请求。以下命令在项目根目录执行。
 
-## 文件说明
+---
 
-| 文件                      | 说明                              |
-|-------------------------|---------------------------------|
-| `build.sh`              | 构建自动化脚本，提供一键构建功能            |
-| `ramulator2_adapter.cc` | 适配器 C++ 实现                    |
-| `ramulator2_adapter.h`  | 适配器 C++ 头文件                   |
-| `example_config.yaml`   | Ramulator2 示例配置文件             |
-| `fix_hbm3_diff.patch`   | 补丁文件，用于修复兼容性问题             |
-| `CMakeLists.txt`        | CMake 构建配置                     |
+## 快速开始 (Quick Start)
 
-## 环境依赖
+### 1. 编译适配器
 
-
-
-### UBSIM 依赖
-
-确保 UBSIM 项目已正确编译：
+完成 [核心库构建](../build_sims.md) 后执行：
 
 ```bash
-./script/build_and_test.sh
+JOBS=8 bash script/build_sims.sh build ramulator2_adapter
 ```
 
-构建时会自动从项目根目录查找：
-- 头文件：`$ROOT_PATH/src`, `$ROOT_PATH/sims/common`
-- 静态库：`$ROOT_PATH/bin/libubsim.a`
-
-## 快速开始
-
-### 步骤 1：一键构建
-
-在项目根目录下执行：
+### 2. 检查程序
 
 ```bash
-bash sims/ramulator2_adapter/build.sh
+test -x bin/ramulator2_adapter
+bin/ramulator2_adapter --help
 ```
 
-`build.sh` 包含以下步骤：
-1. **clone_ramulator2**: 从 GitHub 克隆 Ramulator2 仓库并 checkout 到指定版本
-2. **sync_adapter_files**: 同步适配器源文件到 Ramulator2 源码树
-3. **apply_patch**: 应用补丁文件修复兼容性问题
-4. **build_ramulator2**: 编译 Ramulator2 核心库
-5. **build_ramulator2_adapter**: 编译 UBSIM 适配器并复制到 bin 目录
+### 3. 运行通信测试
 
-### 步骤 2：运行仿真
-
-构建完成后，使用示例配置启动仿真：
+完成 gem5 和 NS-3-UB 构建后执行：
 
 ```bash
-python3 simulate.py -i example/ns3ub-ramulator/ubsim_config.json
+HOSTS_LIST="2" bash benchmark/all_reduce/build.sh
+python3 benchmark/all_reduce/run.py --hosts 2
 ```
 
-### 步骤 3：清理构建产物
+---
 
-清理 Ramulator2 构建目录：
+## 启动参数
 
-```bash
-bash sims/ramulator2_adapter/build.sh clean
+在联合仿真配置的 `simulators` 字段中设置：
+
+```json
+{
+  "ramulator-0": {
+    "host": "local",
+    "binary": "./bin/ramulator2_adapter",
+    "args": "--config-file ./sims/ramulator2_adapter/example_config.yaml --ports mem-0,mem-1"
+  }
+}
 ```
 
-或者手动清理：
+| 参数名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--config-file` | 必填 | Ramulator YAML 配置路径 |
+| `--ports` | `mem-0` | 服务端口名称，多个端口使用逗号分隔 |
+| `--help`、`-h` | 无 | 显示帮助 |
 
-```bash
-rm -rf sims/ramulator2/build
-```
+将 `--ports` 中的端口与 [连接配置](config_manager.md#设置端口连接) 中的索引一一对应。
 
-## 配置说明
+## 内存配置
 
-### 启动参数
-
-Ramulator2 适配器支持以下参数：
-
-| 参数              | 说明                |
-|-----------------|-------------------|
-| `--config-file` | (必填) 配置文件路径     |
-| `--help`        | 显示帮助信息           |
-| `-h`            | 显示帮助信息（简写）     |
-
-### 配置文件格式
-
-Ramulator2 使用 YAML 格式的配置文件，示例：
+按以下格式设置 YAML 文件：
 
 ```yaml
 Frontend:
@@ -91,7 +65,6 @@ Frontend:
 MemorySystem:
   impl: GenericDRAM
   clock_ratio: 3
-
   DRAM:
     impl: DDR4
     org:
@@ -100,7 +73,6 @@ MemorySystem:
       rank: 2
     timing:
       preset: DDR4_2400R
-
   Controller:
     impl: Generic
     Scheduler:
@@ -110,19 +82,24 @@ MemorySystem:
     RowPolicy:
       impl: ClosedRowPolicy
       cap: 4
-    plugins:
-
   AddrMapper:
     impl: RoBaRaCoCh
-
 ```
 
+| 配置项 | 设置内容 |
+| --- | --- |
+| `DRAM.impl` | DRAM 类型 |
+| `DRAM.org` | 容量组织、channel 数和 rank 数 |
+| `DRAM.timing` | DRAM 时序参数 |
+| `Controller.Scheduler` | 调度器 |
+| `Controller.RefreshManager` | 刷新方式 |
+| `Controller.RowPolicy` | 行策略 |
+| `AddrMapper` | 地址映射方式 |
 
+自定义 benchmark 的内存参数时，将完整 YAML 文件放入 `benchmark/<name>/config/ramulator_config.yaml`，再运行对应入口。
 
-## 常用命令
+## 重新构建
 
-| 命令                                   | 说明                           |
-|--------------------------------------|------------------------------|
-| `bash sims/ramulator2_adapter/build.sh` | 一键构建（默认）                    |
-| `bash sims/ramulator2_adapter/build.sh build` | 完整构建（克隆、编译、复制）           |
-| `bash sims/ramulator2_adapter/build.sh clean` | 清理构建产物                      |
+```bash
+JOBS=8 bash script/build_sims.sh build ramulator2_adapter
+```

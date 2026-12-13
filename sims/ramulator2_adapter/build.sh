@@ -21,7 +21,7 @@ RAMULATOR2_REPO="https://github.com/CMU-SAFARI/ramulator2.git"
 RAMULATOR2_TAG="5e58d25f1a6efbbe6a4dceb42025d4af43fc75c6"
 
 # 编译选项
-NPROC=$(nproc)
+NPROC="${JOBS:-$(nproc)}"
 
 function ensure_system_deps() {
     local missing=()
@@ -132,12 +132,19 @@ function apply_patch() {
         echo "补丁检查通过，开始应用..."
         git apply --ignore-space-change --ignore-whitespace "$PATCH_FILE"
         echo "补丁应用成功。"
+    # 后续 adapter 目标配置会改写这两个 CMake 文件，不能用其旧上下文
+    # 反向检查。检查其接入标记，其余源码仍须完整通过反向补丁检查。
+    elif git apply --ignore-space-change --ignore-whitespace --reverse --check \
+            --exclude=CMakeLists.txt --exclude=src/CMakeLists.txt "$PATCH_FILE" 2>/dev/null \
+        && grep -Fq 'find_package(spdlog REQUIRED)' CMakeLists.txt \
+        && grep -Fq 'PUBLIC fmt' CMakeLists.txt \
+        && grep -Fq 'PUBLIC spdlog::spdlog' CMakeLists.txt \
+        && grep -Fq 'ENV{ROOT_PATH}' CMakeLists.txt \
+        && grep -Fq 'add_subdirectory(ubsim)' src/CMakeLists.txt; then
+        echo "补丁已应用，跳过。"
     else
-        echo "补丁可能已经应用过或存在冲突，尝试强制应用..."
-        git apply --ignore-space-change --ignore-whitespace "$PATCH_FILE" || {
-            echo "警告：补丁应用失败，请检查补丁文件是否适用。"
-            exit 1
-        }
+        echo "错误：补丁与当前源码冲突，请检查固定版本和本地变更。"
+        exit 1
     fi
 
     cd "$ROOT_PATH"

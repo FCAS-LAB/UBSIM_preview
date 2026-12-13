@@ -1,154 +1,132 @@
-# UBSIM Sim 组件编译指南
+# UBSIM 组件构建
 
-本文档介绍如何编译 UBSIM 项目中的 Sim 组件。
+编译 UBSIM 核心库、内置组件以及 gem5、NS-3-UB、Ramulator2 适配器。以下命令在项目根目录执行。
 
-## 概述
+---
 
-UBSIM Sim 组件包括以下模块：
+## 快速开始 (Quick Start)
 
-| 组件 | 说明 | 依赖 |
-|------|------|------|
-| `ummu_decoder` | 统一内存管理单元解码器 | 无 |
-| `global_address` | 全局地址适配器 | 无 |
-| `basicmem` | 基础内存模拟器 | 无 |
-| `memstim` | 内存激励生成器 | 无 |
-| `ns3ub_adapter` | NS3-UB 适配器 | 无 |
-| `ramulator2_adapter` | Ramulator2 适配器 | 无 |
-| `gem5_adapter` | Gem5 适配器 | 无 |
-
-## 外部仿真器组件（子模块）
-
-`gem5_adapter`、`ns3ub_adapter`、`ramulator2_adapter` 编译时需要对应的仿真器源码。这三个组件以 git submodule 固定在**已验证的版本**上，各组件 `build.sh` 会在源码上自动打适配器补丁，因此**不要随意更换版本**：
-
-| 组件 | 版本 | 固定 commit | 子模块路径 | 补丁文件 |
-| --- | --- | --- | --- | --- |
-| gem5 | v24.1.0.3 | `b9da2bfe1e21f6efa2730edd4e80e58c5d965458` | `sims/gem5` | `sims/gem5_adapter/gem5_adapter.patch` |
-| NS-3-UB | v1.0.0（基于 ns-3.44） | `6c22f20731bb7b0c82f817223c84a69017dd1945` | `sims/ns-3-ub` | `sims/ns3ub_adapter/ns3ub.patch`、`ns3ub-tools.patch` |
-| Ramulator2 | 2.0（V2.0a） | `5e58d25f1a6efbbe6a4dceb42025d4af43fc75c6` | `sims/ramulator2` | `sims/ramulator2_adapter/*.patch` |
-
-### 初始化子模块
+### 1. 初始化子模块
 
 ```bash
-# 克隆时直接带子模块
-git clone --recursive <repo-url>
-
-# 已经 clone 过或子模块目录为空时
 git submodule update --init --recursive
 ```
 
-> NS-3-UB 还内嵌了 `scratch/ns-3-ub-tools`，必须使用 `--recursive`；`ns3ub_adapter/build.sh` 会把该子模块切到固定 commit `b8667a65b71fd33b948a160226db93d130d2201d`。
-
-### gem5 国内镜像
-
-Gem5 官方仓库访问较慢时可临时切换镜像（`v24.1.0.3` 的 commit 与官方完全一致）：
+### 2. 编译核心库、内置组件并运行单元测试
 
 ```bash
-git config submodule.sims/gem5.url https://gitee.com/mirrors/gem5.git
-git submodule update --init --recursive
+bash script/build_and_test.sh
 ```
 
-### 版本校验
+确认脚本返回 0，且 CTest 输出 `100% tests passed`。测试范围与结果检查见 [测试操作](testing.md#核心库构建与测试)。
 
-各组件目录的 `.git` 中可核对实际版本：
+### 3. 编译外部仿真器
 
 ```bash
-git -C sims/gem5 describe --tags --always     # 期望 v24.1.0.3-0-gb9da2bf
-git -C sims/ns-3-ub describe --tags --always  # 期望 v1.0.0
-git -C sims/ramulator2 rev-parse HEAD         # 期望 5e58d25f1a6efbbe6a4dceb42025d4af43fc75c6
+JOBS=8 bash script/build_sims.sh build ramulator2_adapter ns3ub_adapter gem5_adapter
 ```
 
-## 编译方式
-
-### 方式一：使用统一编译脚本（推荐）
-
-统一编译脚本位于 `script/build_sims.sh`，支持交互式菜单和命令行参数。
-
-#### 交互式菜单
+### 4. 检查构建产物
 
 ```bash
-./script/build_sims.sh
+test -f bin/libubsim.a
+test -x bin/ramulator2_adapter
+test -x sims/ns-3-ub/build/scratch/ns3.44-ub-ubsim-host-default
+test -x sims/gem5/build/X86/gem5.opt
 ```
 
-默认启动交互式菜单，可以：
-- 输入编号选择组件（多个用空格分隔）
-- 输入 `a` 编译全部
-- 输入 `q` 退出
+完成后，按照 [Benchmark 使用说明](benchmark.md) 构建和运行测试。
 
-#### 命令行编译
+---
+
+## 统一构建命令
+
+先执行 `bash script/build_and_test.sh` 构建核心库、内置组件并运行单元测试，再选择需要构建的仿真器：
 
 ```bash
 # 编译单个组件
-./script/build_sims.sh build ummu_decoder
+bash script/build_sims.sh build basicmem
 
 # 编译多个组件
-./script/build_sims.sh build ummu_decoder global_address
+bash script/build_sims.sh build ummu_decoder global_address
 
 # 编译全部组件
-./script/build_sims.sh build all
+bash script/build_sims.sh build all
 
-# 显示帮助
-./script/build_sims.sh help
+# 编译单个外部仿真器
+JOBS=8 bash script/build_sims.sh build gem5_adapter
+
+# 编译多个外部仿真器
+JOBS=8 bash script/build_sims.sh build ramulator2_adapter ns3ub_adapter gem5_adapter
+
+# 打开交互菜单
+bash script/build_sims.sh menu
+
+# 查看帮助
+bash script/build_sims.sh help
 ```
 
-### 方式二：使用各组件独立编译脚本
+交互菜单中，输入组件编号选择构建目标，输入 `a` 构建全部组件，输入 `q` 退出。
 
-每个组件目录下都有独立的 `build.sh` 脚本：
+| 组件名称 | 输出程序 |
+| --- | --- |
+| `ummu_decoder` | `bin/ummu_decoder` |
+| `global_address` | `bin/global_address` |
+| `basicmem` | `bin/basicmem` |
+| `memstim` | `bin/memstim` |
+| `ramulator2_adapter` | `bin/ramulator2_adapter` |
+| `ns3ub_adapter` | `sims/ns-3-ub/build/scratch/ns3.44-ub-ubsim-host-default` |
+| `gem5_adapter` | `sims/gem5/build/X86/gem5.opt` |
+
+## 构建参数
+
+| 参数名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `JOBS` | `nproc` 输出值 | gem5、Ramulator2 编译并行度 |
+| `UBSIM_LOG_ROOT` | `$UBSIM_WORKSPACE/logs` | 统一构建脚本的日志根目录 |
+
+请根据可用 CPU 和内存设置编译并行度。
+
+## 子模块版本核对
 
 ```bash
-# 编译 ummu_decoder
-./sims/ummu_decoder/build.sh
-
-# 编译 global_address
-./sims/global_address/build.sh
-
-# 编译 basicmem
-./sims/basicmem/build.sh
-
-# 编译 memstim
-./sims/memstim/build.sh
-
-# 编译 ramulator2_adapter
-./sims/ramulator2_adapter/build.sh
+git -C sims/gem5 rev-parse HEAD
+git -C sims/ns-3-ub rev-parse HEAD
+git -C sims/ramulator2 rev-parse HEAD
 ```
 
-各脚本支持相同的命令：
-- `build` - 配置并编译（默认）
-- `clean` - 清理构建目录
-- `rebuild` - 清理后重新编译
-- `help` - 显示帮助
+将输出与下表核对：
 
-## 编译产物
+| 子模块路径 | 提交 |
+| --- | --- |
+| `sims/gem5` | `b9da2bfe1e21f6efa2730edd4e80e58c5d965458` |
+| `sims/ns-3-ub` | `6c22f20731bb7b0c82f817223c84a69017dd1945` |
+| `sims/ramulator2` | `5e58d25f1a6efbbe6a4dceb42025d4af43fc75c6` |
 
-编译产物默认输出到 `bin/` 目录，部分组件输出在`sims/`目录下(例如gem5, ns-3-ub)：
+NS-3-UB 构建后，可继续核对 tools 子模块：
 
-```
-bin/
-├── ummu_decoder
-├── global_address
-├── basicmem
-├── memstim
-├── ramulator2_adapter
-└── libubsim.a
+```bash
+git -C sims/ns-3-ub/scratch/ns-3-ub-tools rev-parse HEAD
 ```
 
-## 编译日志
+对应提交为 `b8667a65b71fd33b948a160226db93d130d2201d`。
 
-每次编译的日志文件存放在 `logs/build_YYYYMMDD_HHMMSS/` 目录下，按组件名命名：
+## 重新构建
 
-```
-logs/
-├── build_20260421_110000/
-│   ├── ummu_decoder.log
-│   ├── global_address.log
-│   ├── basicmem.log
-│   └── memstim.log
-├── build_20260420_150000/
-│   ├── ummu_decoder.log
-│   └── global_address.log
+修改核心库后执行：
+
+```bash
+bash script/build_and_test.sh
 ```
 
-日志目录在首次编译时自动创建，包含时间戳便于追溯历史编译记录。
+修改指定适配器后，重新构建对应组件：
 
-## 依赖要求
+```bash
+JOBS=8 bash script/build_sims.sh build gem5_adapter
+JOBS=8 bash script/build_sims.sh build ramulator2_adapter
+bash script/build_sims.sh build ns3ub_adapter
+```
 
-编译前请确保已安装所有依赖。详细安装说明请参考 [环境配置指南](./env_setup.md#安装依赖包)。
+## 查看构建日志
+
+使用统一构建脚本后，在 `~/UBSIM_Workspace/logs/build_时间戳/` 下查看对应组件的 `.log` 文件。设置 `UBSIM_WORKSPACE` 或 `UBSIM_LOG_ROOT` 后，使用设置后的实际路径。

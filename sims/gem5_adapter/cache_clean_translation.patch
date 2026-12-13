@@ -1,0 +1,54 @@
+diff --git a/src/arch/x86/tlb.cc b/src/arch/x86/tlb.cc
+index c7d144bd..5d7002ce 100644
+--- a/src/arch/x86/tlb.cc
++++ b/src/arch/x86/tlb.cc
+@@ -553,6 +553,37 @@ TLB::translateFunctional(const RequestPtr &req, ThreadContext *tc,
+     return NoFault;
+ }
+ 
++namespace
++{
++
++// Cache maintenance uses read permissions, but the CPU's translation state
++// must retain the access mode with which it issued the request. Keep this
++// distinction for both immediate translations and delayed page-table walks.
++class CacheCleanTranslation : public BaseMMU::Translation
++{
++  private:
++    BaseMMU::Translation *original;
++    BaseMMU::Mode originalMode;
++
++  public:
++    CacheCleanTranslation(BaseMMU::Translation *translation, BaseMMU::Mode mode)
++        : original(translation), originalMode(mode)
++    {}
++
++    void markDelayed() override { original->markDelayed(); }
++
++    bool squashed() const override { return original->squashed(); }
++
++    void finish(const Fault &fault, const RequestPtr &req, ThreadContext *tc,
++                BaseMMU::Mode mode) override
++    {
++        original->finish(fault, req, tc, originalMode);
++        delete this;
++    }
++};
++
++} // anonymous namespace
++
+ void
+ TLB::translateTiming(const RequestPtr &req, ThreadContext *tc,
+     BaseMMU::Translation *translation, BaseMMU::Mode mode)
+@@ -560,8 +591,10 @@ TLB::translateTiming(const RequestPtr &req, ThreadContext *tc,
+     bool delayedResponse;
+     assert(translation);
+     // CLFLUSHOPT/WB/FLUSH should be treated as read for protection checks
+-    if (req->isCacheClean())
++    if (req->isCacheClean() && mode != BaseMMU::Read) {
++        translation = new CacheCleanTranslation(translation, mode);
+         mode = BaseMMU::Read;
++    }
+     Fault fault =
+         TLB::translate(req, tc, translation, mode, delayedResponse, true);
+     if (!delayedResponse)

@@ -10,6 +10,12 @@ cmake-build-*/
 __pycache__/
 *.pyc
 .cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 .vscode/
 .idea/
 
@@ -29,11 +35,15 @@ logs/
 .venv/
 venv/
 env/
-core.*
+/core
+/core.[0-9]*
+.env
+.env.*
+!.env.example
+!.env.sample
 # generated build and run outputs
-/build/
-**/build*/
-**/artifacts/
-**/results/
-**/__pycache__/
-*.pyc
+/bin/
+/sims/gem5_adapter/bin/
+build-*/
+artifacts/
+/benchmark/*/runtime/

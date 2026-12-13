@@ -1,71 +1,86 @@
-# UBSIM 与 ns-3-ub 连接使用指南
+# UBSIM NS-3-UB 适配器
 
-本指南介绍了如何构建并运行基于 `ns-3-ub` 的联合仿真环境。该环境支持将 ns-3-ub 实现的网络拓扑使用 ubsim adapter 与第三方仿真器进行连接。
-
-## 1. 环境准备
-
-在开始构建适配器之前，必须确保 **UBSIM 核心库** 已正确编译。
-
-* **编译核心库：**
-    ```bash
-    ./script/build_and_test.sh
-    ```
-    *请确保编译过程无错误输出，核心库生成的二进制文件位于项目预设的 `bin/` 目录下。*
+使用 NS-3-UB 配置网络节点、链路和路由，并连接 gem5 与内存仿真器。以下命令在项目根目录执行。
 
 ---
 
-## 2. 构建 ns-3-ub 适配器
+## 快速开始 (Quick Start)
 
-执行自动化构建脚本。该脚本会自动处理代码拉取、版本切换（Tag v1.0.0）、补丁应用及文件迁移。
+### 1. 编译适配器
 
-* **运行构建脚本：**
-    ```bash
-    bash ./sims/ns3ub_adapter/build.sh
-    ```
+完成 [核心库构建](../build_sims.md) 后执行：
 
-### 脚本内部逻辑概览：
-1.  **自动设置变量**：导出 `UBSIM_PATH` 为项目根目录。
-2.  **代码同步**：拉取 `ns-3-ub` 并递归初始化子模块。
-3.  **版本控制**：强制切换至 `v1.0.0` Tag 以保证兼容性。
-4.  **适配器集成**：将 `ubsim-memdev` 系列文件及 `CMakeLists.txt` 迁移至 `src/ubsim` 目录。
-5.  **编译**：调用 `ns3 configure` 与 `ns3 build` 完成构建。
+```bash
+bash script/build_sims.sh build ns3ub_adapter
+```
 
----
+使用 Docker 时，按照 [启动开发容器](../build_docker_usage.md#2-启动开发容器) 中的用户参数启动容器。
 
-## 3. 运行仿真测试
+### 2. 检查程序
 
-构建完成后，使用项目根目录下的 `simulate.py` 启动联合仿真示例。
+```bash
+test -x sims/ns-3-ub/build/scratch/ns3.44-ub-ubsim-host-default
+```
 
-* **启动命令：**
-    ```bash
-    python3 simulate.py -i example/gem5-ns3ub-ramulator/ubsim_config.json
-    ```
+### 3. 运行通信测试
 
-### 拓扑配置说明 (`gem5-ns3ub-ramulator.json`)
-该示例配置了一个典型的异构仿真场景：
-* **ns3ub-0**: 作为网络中心节点，运行 `ns-3-ub`。
-* **ramulator-0/1**: 下游内存仿真器。
-* **gem5-0**: 上游指令级仿真器，已开启 `UbsimAdapter` 调试标志。
+完成 gem5 和 Ramulator2 构建后执行：
+
+```bash
+HOSTS_LIST="2" bash benchmark/all_reduce/build.sh
+python3 benchmark/all_reduce/run.py --hosts 2
+```
 
 ---
 
-## 4. 关键约定：端口连接映射
+## 设置网络配置
 
-在 `ns-3-ub` 的节点配置中，端口的挂载顺序遵循以下严格约定，请在编写 `connections` 配置文件时务必遵守：
+准备以下文件，并将配置目录作为 NS-3-UB 的启动参数：
 
-| 端口范围 | 挂载目标类型 | 示例说明 |
-| :--- | :--- | :--- |
-| **$0 \dots (nodeNum - 1)$** | **下游仿真器** | 用于连接内存仿真器（如 Ramulator）。 |
-| **$nodeNum \dots (2 \cdot nodeNum - 1)$** | **上游仿真器** | 用于连接处理器仿真器（如 gem5）。 |
+| 文件名 | 配置内容 |
+| --- | --- |
+| `node.csv` | 节点编号、类型和端口数 |
+| `topology.csv` | 链路端口、带宽和延迟 |
+| `routing_table.csv` | 目的节点与出口路由 |
+| `transport_channel.csv` | 传输通道和优先级 |
+| `traffic.csv` | 流量任务 |
+| `network_attribute.txt` | 网络组件属性 |
 
-> **注意：** 当前的实现中，这种映射方式确保了网络拓扑能够正确区分数据请求的来源（上游）与响应的目的地（下游）。在示例配置中，`ramulator-0` 与 `ramulator-1` 占用了起始端口，而 `gem5-0` 挂载在后续端口上。
+在联合仿真配置的 `simulators` 字段中设置：
 
----
+```json
+{
+  "ns3ub-0": {
+    "host": "local",
+    "binary": "./sims/ns-3-ub/build/scratch/ns3.44-ub-ubsim-host-default",
+    "args": "example/gem5-ns3ub-ramulator/ns3ub_config",
+    "log_to_console": true
+  }
+}
+```
 
-## 5. 常见问题排查
+运行 benchmark 时，使用 [Benchmark 专属配置](../benchmark.md#自定义运行配置) 设置网络参数。
 
-1.  **权限问题**：如果脚本提示无法执行，请运行 `chmod +x ./sims/ns3ub_adapter/build.sh`， 如果编译 ns3ub 时 ns3 默认禁止使用 root 编译导致编译失败，请使用非 root 用户或提前修改用户名环境变量 `export USER=develop` 暂时规避。
-2.  **Patch 冲突**：如果手动修改过 `ns-3-ub` 源码，补丁可能会应用失败。建议清空 `sims/ns-3-ub` 目录后让脚本重新拉取。
-3.  **路径错误**：确保在项目根目录下运行脚本，否则 `REPO_ROOT` 的自动推导可能会偏离预期。
+## 设置端口连接
 
----
+对于 N 个网络节点，按下表填写 `connections`：
+
+| NS-3-UB 端口范围 | 连接目标 |
+| --- | --- |
+| `0` 至 `N-1` | 各节点对应的内存端口 |
+| `N` 至 `2N-1` | 各节点对应的 gem5 端口 |
+
+双节点、单 Ramulator 实例的连接示例：
+
+```json
+{
+  "connections": [
+    ["ramulator-0", 0, "ns3ub-0", 0],
+    ["ramulator-0", 1, "ns3ub-0", 1],
+    ["gem5-0", 0, "ns3ub-0", 2],
+    ["gem5-1", 0, "ns3ub-0", 3]
+  ]
+}
+```
+
+在 Ramulator 实例的启动参数中设置 `--ports mem-0,mem-1`。完整配置字段见 [联合仿真配置](config_manager.md)。

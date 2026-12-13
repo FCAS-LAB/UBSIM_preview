@@ -245,7 +245,8 @@ int RamulatorAdapter::run(int argc, char* argv[])
 
             bool accepted = ram_frontend_->receive_external_requests(
                 type, reqData.addr, 0,
-                [this, reqData = std::move(reqData)](Ramulator::Request &req) { this->dispatchRequest(reqData); });
+                // Rejection destroys the callback; retain the payload for retry.
+                [this, reqData](Ramulator::Request &req) { this->dispatchRequest(reqData); });
             if (!accepted) {
                 // 请求被拒绝，加入pending queue等待重试
                 pending_req_queue_.push_back(reqData);

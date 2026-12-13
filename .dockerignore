@@ -1,11 +1,5 @@
-# .dockerignore
-**/*.o
-**/*.a
-**/*.pyc
-build/
-bin/
-sims/gem5/
-sims/ns-3-ub/
-sims/ramulator2/
-*.tar.gz
-*.zip
+# The development image only needs dependency inputs, not the source tree.
+**
+!requirements.txt
+!third_party/cppzmq/zmq.hpp
+!script/build_docker/Dockerfile

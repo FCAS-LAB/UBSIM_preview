@@ -9,9 +9,9 @@ usage() {
     cat <<'EOF'
 Usage: ./script/build_docker.sh [--tag IMAGE_TAG] [--base BASE_IMAGE]
 
-Builds the UBSIM_Preview development image. The image installs the build
-dependencies and compiles the UBSIM core library. External simulators are
-built separately with script/build_sims.sh.
+Builds the UBSIM_Preview development dependency image. Source code is
+bind-mounted at runtime and compiled inside the container. Only dependency
+changes require rebuilding the image.
 EOF
 }
 
