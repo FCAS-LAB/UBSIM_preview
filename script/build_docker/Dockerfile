@@ -27,12 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libgtest-dev \
     && rm -rf /var/lib/apt/lists/*
 
-ARG CPPZMQ_VERSION=v4.10.0
-RUN if [ ! -f /usr/include/zmq.hpp ]; then \
-      git clone --depth 1 --branch "${CPPZMQ_VERSION}" https://github.com/zeromq/cppzmq.git /tmp/cppzmq && \
-      install -D -m 0644 /tmp/cppzmq/zmq.hpp /usr/local/include/zmq.hpp && \
-      rm -rf /tmp/cppzmq; \
-    fi
+COPY third_party/cppzmq/zmq.hpp /usr/local/include/zmq.hpp
 
 WORKDIR /workspace
 COPY requirements.txt /tmp/ubsim-preview-requirements.txt

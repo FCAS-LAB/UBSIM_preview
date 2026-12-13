@@ -1,6 +1,6 @@
 # Docker 环境
 
-Docker 环境用于提供一致的 Ubuntu 24.04、编译器、CMake、ZeroMQ 和 Python 依赖。镜像会在构建阶段编译 UBSIM 核心库，外部仿真器按需构建。
+Docker 环境用于提供一致的 Ubuntu 24.04、编译器、CMake、ZeroMQ 和 Python 依赖。cppzmq 的头文件随仓库提供，因此镜像构建阶段不需要访问 GitHub。镜像会在构建阶段编译 UBSIM 核心库，外部仿真器按需构建。
 
 ## 前置条件
 
