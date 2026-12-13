@@ -22,7 +22,7 @@ from pathlib import Path
 WORK = Path(__file__).resolve().parent
 UBSIM = Path(os.environ.get("UBSIM_BASELINE", str(WORK.parent)))
 RUNTIME = Path(os.environ.get("UBSIM_RUNTIME", str(UBSIM)))
-BASE_CONFIG = UBSIM / "example/gem5-ns3ub-ramulator/ubsim_config_mlp_tq.json"
+BASE_CONFIG = UBSIM / "example/gem5-ns3ub-ramulator/ubsim_config_tq.json"
 RAMULATOR_CONFIG = UBSIM / "example/gem5-ns3ub-ramulator/ramulator_config.yaml"
 GEM5_SE_CONFIG = UBSIM / "sims/gem5_adapter/run_ubsim_se.py"
 MAILBOX_VADDR = 0x70000000

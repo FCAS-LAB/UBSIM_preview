@@ -20,7 +20,7 @@ static void syscall1(long number, long arg0)
 
 void _start(void)
 {
-    static const char message[] = "ubsim gm/gw hello\n";
+    static const char message[] = "ubsim hello\n";
     syscall3(1, 1, (long)message, sizeof(message) - 1);
     syscall1(60, 0);
     __builtin_unreachable();

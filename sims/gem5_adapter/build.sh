@@ -15,14 +15,6 @@ REPO="https://github.com/gem5/gem5.git"
 SAMPLE_SRC="${ADAPTER_DIR}/gem5_hello.c"
 SAMPLE_BIN_DIR="${ADAPTER_DIR}/bin"
 SAMPLE_OUT="${SAMPLE_BIN_DIR}/gem5_hello"
-COMPUTE_COMM_SRC="${ADAPTER_DIR}/gem5_compute_comm.c"
-COMPUTE_COMM_OUT="${SAMPLE_BIN_DIR}/gem5_compute_comm"
-PINGPONG_SRC="${ADAPTER_DIR}/gem5_pingpong.c"
-PINGPONG_OUT="${SAMPLE_BIN_DIR}/gem5_pingpong"
-MLP_MAILBOX_SRC="${ADAPTER_DIR}/gem5_mlp_mailbox.c"
-MLP_MAILBOX_OUT="${SAMPLE_BIN_DIR}/gem5_mlp_mailbox"
-MLP_PRODUCER_OUT="${SAMPLE_BIN_DIR}/gem5_mlp_producer"
-MLP_CONSUMER_OUT="${SAMPLE_BIN_DIR}/gem5_mlp_consumer"
 
 # gem5 编译配置
 GEM5_TAG="v24.1.0.3"
@@ -114,29 +106,6 @@ function build_samples() {
     mkdir -p "$SAMPLE_BIN_DIR"
     echo "正在使用 gcc 编译最小静态程序 $SAMPLE_SRC -> $SAMPLE_OUT"
     gcc -static -nostdlib -fno-stack-protector -no-pie "$SAMPLE_SRC" -o "$SAMPLE_OUT"
-
-    if [ -f "$COMPUTE_COMM_SRC" ]; then
-        echo "正在使用 gcc 编译计算+通信示例 $COMPUTE_COMM_SRC -> $COMPUTE_COMM_OUT"
-        gcc -O2 -static -nostdlib -fno-stack-protector -no-pie "$COMPUTE_COMM_SRC" -o "$COMPUTE_COMM_OUT"
-    else
-        echo "警告: 找不到计算+通信示例源文件 $COMPUTE_COMM_SRC，跳过。"
-    fi
-
-    if [ -f "$PINGPONG_SRC" ]; then
-        echo "正在使用 gcc 编译双 gem5 ping-pong 示例 $PINGPONG_SRC -> $PINGPONG_OUT"
-        gcc -O2 -static -nostdlib -fno-stack-protector -no-pie "$PINGPONG_SRC" -o "$PINGPONG_OUT"
-    else
-        echo "警告: 找不到双 gem5 ping-pong 示例源文件 $PINGPONG_SRC，跳过。"
-    fi
-
-    if [ -f "$MLP_MAILBOX_SRC" ]; then
-        echo "正在使用 gcc 编译 MLP mailbox 示例 $MLP_MAILBOX_SRC -> $MLP_MAILBOX_OUT"
-        gcc -O2 -static -nostdlib -fno-stack-protector -no-pie "$MLP_MAILBOX_SRC" -o "$MLP_MAILBOX_OUT"
-        gcc -O2 -static -nostdlib -fno-stack-protector -no-pie "$MLP_MAILBOX_SRC" -o "$MLP_PRODUCER_OUT"
-        gcc -O2 -DDEFAULT_ROLE_CONSUMER -static -nostdlib -fno-stack-protector -no-pie "$MLP_MAILBOX_SRC" -o "$MLP_CONSUMER_OUT"
-    else
-        echo "警告: 找不到 MLP mailbox 示例源文件 $MLP_MAILBOX_SRC，跳过。"
-    fi
 
     echo "示例程序编译成功！路径: $SAMPLE_BIN_DIR"
 }

@@ -80,7 +80,12 @@ def write_ns3_config(path: Path, hosts: int) -> None:
 
 def gem5_wrapper_path() -> tuple[Path, Path]:
     binary = Path(os.environ.get("UBSIM_GEM5_BINARY", str(base.UBSIM / "sims/gem5/build/X86/gem5.opt")))
-    config = Path(os.environ.get("UBSIM_GEM5_CONFIG", str(WORK / "gem5_multiroute/run_ubsim_se.py")))
+    config = Path(
+        os.environ.get(
+            "UBSIM_GEM5_CONFIG",
+            str(base.UBSIM / "sims/gem5_adapter/run_ubsim_se.py"),
+        )
+    )
     override_wrapper = os.environ.get("UBSIM_GEM5_WRAPPER", "").strip()
     if override_wrapper:
         wrapper = Path(override_wrapper)
@@ -93,7 +98,7 @@ def gem5_wrapper_path() -> tuple[Path, Path]:
     debug_args = f" --debug-flags={debug_flags}" if debug_flags else ""
     if not binary.is_file() or not config.is_file():
         raise RuntimeError(f"missing isolated gem5 binary/config: {binary} {config}")
-    wrapper = WORK / "runtime/gem5_multiroute_wrapper.sh"
+    wrapper = WORK / "runtime/gem5_wrapper.sh"
     wrapper.parent.mkdir(parents=True, exist_ok=True)
     wrapper.write_text(
         "#!/usr/bin/env bash\nset -e\n"
