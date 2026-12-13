@@ -11,6 +11,31 @@ UBSIM_Preview 是一个面向超节点的仿真框架预览库。它面向第一
 - `docs/`：安装、构建、组件和 benchmark 使用说明。
 - `script/`：本地和 Docker 构建脚本。
 
+## 外部仿真器组件
+
+gem5、NS-3-UB、Ramulator2 以 git submodule 形式固定在**已验证的版本**上，不要改成其他版本（适配器补丁按这些版本生成）：
+
+| 组件 | 版本 | 固定 commit | 子模块路径 |
+| --- | --- | --- | --- |
+| gem5 | v24.1.0.3 | `b9da2bfe1e21f6efa2730edd4e80e58c5d965458` | `sims/gem5` |
+| NS-3-UB | v1.0.0（基于 ns-3.44） | `6c22f20731bb7b0c82f817223c84a69017dd1945` | `sims/ns-3-ub` |
+| Ramulator2 | 2.0（V2.0a） | `5e58d25f1a6efbbe6a4dceb42025d4af43fc75c6` | `sims/ramulator2` |
+
+克隆仓库后需要初始化子模块（含 NS-3-UB 内嵌的 `scratch/ns-3-ub-tools`）：
+
+```bash
+git clone --recursive <repo-url>
+# 已经 clone 过则执行：
+git submodule update --init --recursive
+```
+
+如果访问 GitHub 较慢，可把 `sims/gem5` 的 URL 临时替换为国内镜像（内容与 `v24.1.0.3` 完全一致）：
+
+```bash
+git config submodule.sims/gem5.url https://gitee.com/mirrors/gem5.git
+git submodule update --init --recursive
+```
+
 ## 快速开始
 
 ### 方式一：Docker
@@ -38,6 +63,7 @@ sudo apt-get install -y build-essential cmake ninja-build pkg-config \
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+git submodule update --init --recursive
 ./script/build_sims.sh build ummu_decoder global_address basicmem memstim
 ```
 

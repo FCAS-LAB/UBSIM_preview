@@ -55,12 +55,17 @@ else
     git -C "$TARGET_DIR" submodule update --init --recursive
 fi
 
-if [ -d "$TARGET_DIR/.git" ]; then
-    echo "==== Resetting ns-3-ub to $TARGET_TAG before applying UBSIM patch ===="
+if [ -e "$TARGET_DIR/.git" ]; then
+    echo "==== 校验 ns-3-ub 检出状态（目标 Tag: $TARGET_TAG） ===="
     git -C "$TARGET_DIR" config --global --add safe.directory "$TARGET_DIR" || true
-    git -C "$TARGET_DIR" checkout "$TARGET_TAG"
-    git -C "$TARGET_DIR" reset --hard "$TARGET_TAG"
-    git -C "$TARGET_DIR" clean -fd
+    if git -C "$TARGET_DIR" rev-parse -q --verify "refs/tags/$TARGET_TAG" >/dev/null 2>&1; then
+        git -C "$TARGET_DIR" checkout -q "$TARGET_TAG"
+        git -C "$TARGET_DIR" reset --hard -q "$TARGET_TAG"
+    else
+        # 通过 git submodule 检出时只拉取固定的 commit，不带 tag，属于正常情况。
+        echo "本地未找到 Tag $TARGET_TAG，按当前 commit 继续（$(git -C "$TARGET_DIR" rev-parse --short HEAD)）。"
+    fi
+    git -C "$TARGET_DIR" clean -fdq
     git -C "$TARGET_DIR" submodule update --init --recursive
 fi
 

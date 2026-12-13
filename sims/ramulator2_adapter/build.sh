@@ -14,7 +14,6 @@ UBSIM_TARGET_DIR="${RAMULATOR2_SRC}/ubsim"
 PATCH_FILE="${SCRIPT_DIR}/fix_hbm3_diff.patch"
 FMT_COMPAT_PATCH_FILE="${SCRIPT_DIR}/fmt_compat.patch"
 COMPILER_COMPAT_PATCH_FILE="${SCRIPT_DIR}/compiler_compat.patch"
-ADAPTER_BUILD_TARGET_PATCH_FILE="${SCRIPT_DIR}/adapter_build_target.patch"
 BIN_DIR="${ROOT_PATH}/bin"
 
 # Ramulator2 仓库配置
@@ -57,13 +56,36 @@ function cleanup() {
     echo "清理完毕。"
 }
 
+function checkout_pinned_commit() {
+    local dir="$1"
+    local rev="$2"
+    local cur
+
+    cur=$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)
+    if [ "$cur" = "$rev" ]; then
+        return 0
+    fi
+
+    echo "现有检出不在目标版本（当前: ${cur:-未知}），切换到 ${rev} ..."
+    git -C "$dir" fetch --all --tags >/dev/null 2>&1 || true
+    git -C "$dir" checkout -q "$rev"
+}
+
 function clone_ramulator2() {
-    echo "==== 克隆 Ramulator2 仓库 ===="
+    echo "==== 准备 Ramulator2 仓库 ===="
     echo "根目录：$ROOT_PATH"
     echo "目标目录：$RAMULATOR2_DIR"
 
-    if [ -d "$RAMULATOR2_DIR" ]; then
-        echo "检测到 ramulator2 目录已存在，清理后重新克隆..."
+    # 优先复用已有检出（例如 git submodule 拉下来的源码），避免重复克隆。
+    if [ -e "$RAMULATOR2_DIR/.git" ]; then
+        if checkout_pinned_commit "$RAMULATOR2_DIR" "$RAMULATOR2_TAG"; then
+            echo "复用已有 ramulator2 检出，当前 commit: ${RAMULATOR2_TAG}"
+            return
+        fi
+        echo "无法复用已有检出，清理后重新克隆..."
+        cleanup
+    elif [ -d "$RAMULATOR2_DIR" ]; then
+        echo "检测到非 git 的 ramulator2 目录，清理后重新克隆..."
         cleanup
     fi
 

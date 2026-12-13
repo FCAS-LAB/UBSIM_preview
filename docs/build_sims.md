@@ -16,6 +16,47 @@ UBSIM Sim 组件包括以下模块：
 | `ramulator2_adapter` | Ramulator2 适配器 | 无 |
 | `gem5_adapter` | Gem5 适配器 | 无 |
 
+## 外部仿真器组件（子模块）
+
+`gem5_adapter`、`ns3ub_adapter`、`ramulator2_adapter` 编译时需要对应的仿真器源码。这三个组件以 git submodule 固定在**已验证的版本**上，各组件 `build.sh` 会在源码上自动打适配器补丁，因此**不要随意更换版本**：
+
+| 组件 | 版本 | 固定 commit | 子模块路径 | 补丁文件 |
+| --- | --- | --- | --- | --- |
+| gem5 | v24.1.0.3 | `b9da2bfe1e21f6efa2730edd4e80e58c5d965458` | `sims/gem5` | `sims/gem5_adapter/gem5_adapter.patch` |
+| NS-3-UB | v1.0.0（基于 ns-3.44） | `6c22f20731bb7b0c82f817223c84a69017dd1945` | `sims/ns-3-ub` | `sims/ns3ub_adapter/ns3ub.patch`、`ns3ub-tools.patch` |
+| Ramulator2 | 2.0（V2.0a） | `5e58d25f1a6efbbe6a4dceb42025d4af43fc75c6` | `sims/ramulator2` | `sims/ramulator2_adapter/*.patch` |
+
+### 初始化子模块
+
+```bash
+# 克隆时直接带子模块
+git clone --recursive <repo-url>
+
+# 已经 clone 过或子模块目录为空时
+git submodule update --init --recursive
+```
+
+> NS-3-UB 还内嵌了 `scratch/ns-3-ub-tools`，必须使用 `--recursive`；`ns3ub_adapter/build.sh` 会把该子模块切到固定 commit `b8667a65b71fd33b948a160226db93d130d2201d`。
+
+### gem5 国内镜像
+
+Gem5 官方仓库访问较慢时可临时切换镜像（`v24.1.0.3` 的 commit 与官方完全一致）：
+
+```bash
+git config submodule.sims/gem5.url https://gitee.com/mirrors/gem5.git
+git submodule update --init --recursive
+```
+
+### 版本校验
+
+各组件目录的 `.git` 中可核对实际版本：
+
+```bash
+git -C sims/gem5 describe --tags --always     # 期望 v24.1.0.3-0-gb9da2bf
+git -C sims/ns-3-ub describe --tags --always  # 期望 v1.0.0
+git -C sims/ramulator2 rev-parse HEAD         # 期望 5e58d25f1a6efbbe6a4dceb42025d4af43fc75c6
+```
+
 ## 编译方式
 
 ### 方式一：使用统一编译脚本（推荐）
