@@ -65,8 +65,15 @@ if [ -e "$TARGET_DIR/.git" ]; then
         # 通过 git submodule 检出时只拉取固定的 commit，不带 tag，属于正常情况。
         echo "本地未找到 Tag $TARGET_TAG，按当前 commit 继续（$(git -C "$TARGET_DIR" rev-parse --short HEAD)）。"
     fi
+    # 上一轮构建会在嵌套子模块里留下补丁改动，先复位，避免 submodule update 报
+    # "local changes would be overwritten"。
+    if [ -e "$NS3UBTOOLS_DIR/.git" ]; then
+        git -C "$NS3UBTOOLS_DIR" reset --hard -q || true
+        git -C "$NS3UBTOOLS_DIR" clean -fdq || true
+    fi
     git -C "$TARGET_DIR" clean -fdq
-    git -C "$TARGET_DIR" submodule update --init --recursive
+    git -C "$TARGET_DIR" submodule update --init --recursive \
+        || echo "警告：子模块更新未完全成功，继续按现有检出构建。"
 fi
 
 # --- 3. 应用 Patch ---

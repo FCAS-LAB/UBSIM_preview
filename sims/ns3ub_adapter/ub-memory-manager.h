@@ -28,6 +28,7 @@ namespace ns3 {
         void SetDeviceNodeNum(int deviceNodes) {m_deviceNodes = deviceNodes;};
 
         void ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t virtualAddress, uint32_t src, uint32_t dst, Ptr<Packet> packet, Callback<void, Ptr<Packet>> callback, uint32_t taskId = 0);
+        void ProcessMemorySegment(uint32_t size, uint8_t type, uint64_t virtualAddress, uint32_t src, uint32_t dst, Ptr<Packet> packet, Callback<void, Ptr<Packet>> callback, Ptr<Packet> writePayload);
 
         void ProcessWqeMemorySegment(Ptr<UbWqeSegment> segment, Callback<void, Ptr<UbWqeSegment>> callback);
 
