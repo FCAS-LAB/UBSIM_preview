@@ -23,6 +23,12 @@ Docker 环境用于提供一致的 Ubuntu 24.04、编译器、CMake、ZeroMQ 和
 ./script/build_docker.sh --tag ubsim-preview:test
 ```
 
+如果 Docker Hub 在当前网络不可用，可以把 `--base` 指向本机已有的 Ubuntu 基础镜像或可访问的镜像源。
+
+```bash
+./script/build_docker.sh --base ubuntu:22.04 --tag ubsim-preview:test
+```
+
 脚本完成后，镜像中应包含 `/workspace/bin/libubsim.a`。
 
 ## 启动开发容器
