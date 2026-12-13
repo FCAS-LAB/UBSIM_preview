@@ -62,7 +62,7 @@ class TestSocketManager(unittest.TestCase):
         """测试：使用有效base目录创建socket子目录"""
         manager = SocketManager()
         socket_dir = manager.create_socket_subdir(self._temp_dir)
-        
+
         self.assertTrue(os.path.exists(socket_dir))
         self.assertTrue(os.path.isdir(socket_dir))
         self.assertIn("sock_", socket_dir)
@@ -74,7 +74,7 @@ class TestSocketManager(unittest.TestCase):
         try:
             manager = SocketManager(base_socket_dir=temp_file)
             socket_dir = manager.create_socket_subdir()
-            
+
             self.assertTrue(os.path.exists(socket_dir))
             self.assertTrue(socket_dir.startswith("/tmp/"))
             self.assertIn("sock_", socket_dir)
@@ -86,17 +86,17 @@ class TestSocketManager(unittest.TestCase):
         """测试：创建socket子目录应更新current_socket_dir属性"""
         manager = SocketManager()
         socket_dir = manager.create_socket_subdir(self._temp_dir)
-        
+
         self.assertEqual(manager.current_socket_dir, socket_dir)
         self.assertIn("sock_", socket_dir)
 
     def test_create_socket_subdir_unique_name(self):
         """测试：多次创建应产生唯一目录名"""
         manager = SocketManager()
-        
+
         socket_dir1 = manager.create_socket_subdir(self._temp_dir)
         socket_dir2 = manager.create_socket_subdir(self._temp_dir)
-        
+
         self.assertNotEqual(socket_dir1, socket_dir2, "Socket directories should be unique")
         self.assertNotEqual(socket_dir1, "")
         self.assertNotEqual(socket_dir2, "")
@@ -106,7 +106,7 @@ class TestSocketManager(unittest.TestCase):
         import re
         manager = SocketManager()
         socket_dir = manager.create_socket_subdir(self._temp_dir)
-        
+
         dir_name = os.path.basename(socket_dir)
         self.assertTrue(re.match(r'^sock_[a-z0-9]{8}$', dir_name),
                          f"Socket dir name format incorrect: {dir_name}")
@@ -115,10 +115,10 @@ class TestSocketManager(unittest.TestCase):
         """测试：cleanup应正确移除socket目录"""
         manager = SocketManager()
         socket_dir = manager.create_socket_subdir(self._temp_dir)
-        
+
         self.assertTrue(os.path.exists(socket_dir))
         manager.cleanup()
-        
+
         self.assertFalse(os.path.exists(socket_dir), "Socket directory should be removed")
 
     def test_cleanup_no_directory(self):
@@ -132,7 +132,7 @@ class TestSocketManager(unittest.TestCase):
         """测试：get_socket_dir在目录不存在时应自动创建"""
         manager = SocketManager(base_socket_dir=self._temp_dir)
         socket_dir = manager.get_socket_dir()
-        
+
         self.assertTrue(os.path.exists(socket_dir))
         self.assertTrue(os.path.isdir(socket_dir))
 
@@ -140,17 +140,17 @@ class TestSocketManager(unittest.TestCase):
         """测试：get_socket_dir应返回已创建的目录"""
         manager = SocketManager()
         created_dir = manager.create_socket_subdir(self._temp_dir)
-        
+
         returned_dir = manager.get_socket_dir()
         self.assertEqual(returned_dir, created_dir)
 
     def test_get_socket_dir_persistent(self):
         """测试：get_socket_dir应返回持久化的socket目录"""
         manager = SocketManager(base_socket_dir=self._temp_dir)
-        
+
         dir1 = manager.get_socket_dir()
         dir2 = manager.get_socket_dir()
-        
+
         # 多次调用应返回同一目录
         self.assertEqual(dir1, dir2)
         self.assertTrue(os.path.exists(dir1))
@@ -159,7 +159,7 @@ class TestSocketManager(unittest.TestCase):
         """测试：socket目录应具有可写和可执行权限"""
         manager = SocketManager()
         socket_dir = manager.create_socket_subdir(self._temp_dir)
-        
+
         self.assertTrue(os.path.exists(socket_dir))
         self.assertTrue(os.path.isdir(socket_dir))
         # 检查可写和可执行权限
@@ -169,14 +169,14 @@ class TestSocketManager(unittest.TestCase):
     def test_full_lifecycle(self):
         """测试：完整的生命周期（创建→获取→清理）应正常工作"""
         manager = SocketManager(base_socket_dir=self._temp_dir)
-        
+
         # 创建
         socket_dir = manager.create_socket_subdir()
-        
+
         # 获取
         returned_dir = manager.get_socket_dir()
         self.assertEqual(returned_dir, socket_dir)
-        
+
         # 清理
         manager.cleanup()
         self.assertFalse(os.path.exists(socket_dir))
@@ -185,10 +185,10 @@ class TestSocketManager(unittest.TestCase):
         """测试：多个SocketManager实例应使用不同目录，无冲突"""
         manager1 = SocketManager(base_socket_dir=self._temp_dir)
         manager2 = SocketManager(base_socket_dir=self._temp_dir)
-        
+
         dir1 = manager1.create_socket_subdir()
         dir2 = manager2.create_socket_subdir()
-        
+
         self.assertNotEqual(dir1, dir2, "Different SocketManagers should create different directories")
 
     @patch('os.path.exists')
@@ -207,7 +207,7 @@ class TestSocketManager(unittest.TestCase):
         mock_rmtree.side_effect = RuntimeError("Cleanup failed")
         manager = SocketManager()
         manager.current_socket_dir = "/tmp/test_socket_dir"
-        
+
         with self.assertRaises(RuntimeError) as cm:
             manager.cleanup()
         self.assertIn("Failed to cleanup socket directory", str(cm.exception))
@@ -216,7 +216,7 @@ class TestSocketManager(unittest.TestCase):
         """测试：base_socket_dir属性应只读（通过构造函数设置）"""
         manager = SocketManager(base_socket_dir="/tmp/test")
         initial_dir = manager.base_socket_dir
-        
+
         # 尝试修改（在Python中可以，但应该通过文档限制）
         manager.base_socket_dir = "/tmp/modified"
         # 实际使用时不应依赖base_socket_dir的变化

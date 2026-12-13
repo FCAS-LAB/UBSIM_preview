@@ -18,7 +18,7 @@ class TestConsoleReporter(unittest.TestCase):
         """测试控制台输出"""
         reporter = ConsoleReporter("dummy_path")
         results = [
-            MetricResult(name="Test Metric", value=85.5, unit="%", 
+            MetricResult(name="Test Metric", value=85.5, unit="%",
                         start_time="0ps", end_time="1000ps", sim_id="sim1")
         ]
         reporter.export(results)

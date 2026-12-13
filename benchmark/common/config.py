@@ -204,5 +204,3 @@ def build_config(case_dir: Path, hosts: int, base: Runtime, build_root: Path, pa
     output = case_dir / "config.json"
     output.write_text(json.dumps(config, indent=2))
     return output
-
-

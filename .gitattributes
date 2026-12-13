@@ -7,5 +7,7 @@
 *.hh text eol=lf
 *.cc text eol=lf
 *.md text eol=lf
+# 补丁上下文中的空格属于 diff 格式，保留原样。
+*.patch text eol=lf -whitespace
 .gitmodules text eol=lf
 .gitignore text eol=lf

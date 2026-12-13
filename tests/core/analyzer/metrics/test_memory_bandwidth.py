@@ -121,7 +121,7 @@ class TestMemoryBandwidthMetric(unittest.TestCase):
             {'type': 'RX', 'op': 'read_resp', 'ts': '1000', 'len': '64'},
         ]
         results = self.metric.metric_value(data, Decimal(0), Decimal(1000))
-        
+
         self.assertEqual(len(results), 1)
         self.assertIsInstance(results[0], MetricResult)
         self.assertEqual(results[0].name, "Memory Bandwidth")
@@ -139,7 +139,7 @@ class TestMemoryBandwidthMetric(unittest.TestCase):
         ]
         # 带宽 = 64000 bytes / 1s = 64000 bytes/s = 0.064 MB/s
         results = self.metric.metric_value(data, Decimal(0), Decimal(1000000000000))
-        
+
         self.assertEqual(len(results), 1)
         # 带宽 = 1000 * 64 bytes / 1s = 64000 bytes/s = 0.064 MB/s
         self.assertEqual(results[0].value, 0.064)

@@ -15,7 +15,7 @@ class TestSimulate(unittest.TestCase):
         """测试配置编译流程"""
         # 模拟文件存在
         mock_exists.return_value = True
-        
+
         # 模拟编译器返回一个实例
         mock_compiler_instance = mock_compiler_cls.return_value
 
@@ -109,7 +109,7 @@ class TestSimulate(unittest.TestCase):
         # 关键断言：finally 块中的动作必须被执行
         mock_manager_instance.stop_all_sims.assert_called_once()
         mock_manager_instance.cleanup.assert_called_once()
-    
+
     @patch('src.core.workflows.simulate.shutil.rmtree')
     @patch('src.core.workflows.simulate.os.path.exists')
     def test_cleanup_socket_dir_success(self, mock_exists, mock_rmtree):
@@ -133,9 +133,9 @@ class TestSimulate(unittest.TestCase):
         """测试清理时如果 shutil.rmtree 抛出异常，能够被正确捕获不中断程序"""
         mock_exists.return_value = True
         mock_rmtree.side_effect = PermissionError("Permission Denied")
-        
+
         # 调用时不会抛出异常，因为被 except 捕获了
         cleanup_socket_dir("/tmp/fake_socket")
-        
+
         mock_logger_warning.assert_called_once()
         self.assertIn("Failed to cleanup socket directory", mock_logger_warning.call_args[0][0])
