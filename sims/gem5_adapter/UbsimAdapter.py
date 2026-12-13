@@ -1,5 +1,4 @@
 from m5.params import Param, ResponsePort
-from m5.SimObject import PyBindMethod
 from m5.objects.AbstractMemory import AbstractMemory  # 引入基类
 
 
@@ -8,10 +7,6 @@ class UbsimAdapter(AbstractMemory):
     type = 'UbsimAdapter'
     cxx_header = "ubsim/ubsim_adapter.hh"
     cxx_class = 'gem5::memory::UbsimAdapter'
-    cxx_exports = [
-        PyBindMethod("releaseRecvWait"),
-    ]
-
     # 声明端口，名称必须与 C++ 构造函数里的 ".cpu_side" 匹配
     cpu_side = ResponsePort("CPU side port, receives requests from the bus")
 
@@ -57,9 +52,6 @@ class UbsimAdapter(AbstractMemory):
 
     # 是否开启回环，默认关闭，即默认走真实 ZMQ 发送
     enable_loopback = Param.Bool(False, "Enable internal mock loopback for testing without ZMQ")
-
-    # GM/GW 模式下，向 UBSIM 发出请求后主动让出控制权给 GM。
-    yield_on_request = Param.Bool(False, "Exit current gem5 quantum after issuing a UBSIM request")
 
     # gem5 输出目录，用于日志和统计信息
     outdir = Param.String("", "gem5 output directory for logs and stats")

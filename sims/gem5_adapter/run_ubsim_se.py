@@ -113,10 +113,6 @@ parser.add_argument("--ubsim-mmio-size", type=lambda x: int(x, 0), default=0x100
 parser.add_argument("--cpu-type", type=str, default="timing",
                     choices=["timing", "atomic", "o3"],
                     help="CPU type: timing, atomic, o3")
-parser.add_argument("--gm-address", type=str, default="", help="GM/GW ZMQ control address")
-parser.add_argument("--name", type=str, default="gem5", help="GM/GW simulator name")
-parser.add_argument("--default-quantum", type=int, default=100000, help="Default GM/GW advance quantum in gem5 ticks")
-parser.add_argument("--run-until-exit", action="store_true", help="Run immediately until exit instead of waiting for GM")
 args = parser.parse_args(script_args)
 
 # ==========================================
@@ -261,7 +257,6 @@ system.ubsim_mem = UbsimAdapter(
     recv_wait_size=args.ubsim_recv_wait_size,
     range=ubsim_range,
     enable_loopback=False,
-    yield_on_request=bool(args.gm_address and not args.run_until_exit),
     outdir=m5.options.outdir
 )
 system.membus.mem_side_ports = system.ubsim_mem.cpu_side
@@ -328,17 +323,5 @@ print(f"Binary Path     : {args.binary}")
 print(f"Binary Args     : {' '.join(binary_params) if binary_params else 'None'}")
 print("-" * 50)
 
-if args.gm_address and not args.run_until_exit:
-    from gm_zmq_control import Gem5ZmqControlRunner
-
-    print(f"[INFO] GM/GW control enabled: name={args.name}, gm={args.gm_address}")
-    runner = Gem5ZmqControlRunner(
-        gm_address=args.gm_address,
-        simulator_name=args.name,
-        default_quantum=args.default_quantum,
-        recv_wait_releaser=system.ubsim_mem,
-    )
-    runner.run()
-else:
-    exit_event = m5.simulate()
-    print(f"Exiting @ tick {m5.curTick()} because {exit_event.getCause()}")
+exit_event = m5.simulate()
+print(f"Exiting @ tick {m5.curTick()} because {exit_event.getCause()}")

@@ -145,8 +145,8 @@ class SimInfo:
     is_master: Optional[bool] = None  # 用于标识是否为主仿真器
     log_to_console: Optional[bool] = None  # 用于标识日志是否输出到控制台
     env: Optional[dict] = None  # 用于存储仿真器需要用到的环境变量
-    role: Optional[str] = None  # 用于GM/GW等上层调度识别仿真器角色
-    control: Optional[dict] = None  # GM/GW 控制面配置。
+    role: Optional[str] = None  # Optional simulator role metadata.
+    control: Optional[dict] = None  # Optional simulator control endpoint metadata.
 
 
 @dataclass

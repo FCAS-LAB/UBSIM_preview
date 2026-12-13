@@ -95,8 +95,6 @@ public:
      */
     void sendMmapReq(Addr vaddr, uint64_t size);
 
-    void releaseRecvWait(uint64_t delayTicks);
-
 protected:
     /**
      * @brief 处理单个UBSIM响应消息
@@ -177,9 +175,6 @@ private:
      * 启用后，适配器以模拟模式运行，不连接实际UBSIM模块
      */
     bool enableLoopback;
-
-    /** GM/GW 模式下，发出 UBSIM 请求后立即返回控制循环。 */
-    bool yieldOnRequest;
 
     /** UBSIM 消息中的 source id，仅用于下游日志和端到端标识。 */
     uint64_t sourceId;
@@ -303,8 +298,6 @@ private:
 
     /** 延迟响应发送的事件 */
     EventFunctionWrapper sendResponseEvent;
-
-    PacketPtr pendingRecvWaitPkt = nullptr;
 
     /**
      * @brief 处理同步并接收待处理消息

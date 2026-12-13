@@ -11,7 +11,6 @@
 
 #include "base/logging.hh"
 #include "debug/UbsimAdapter.hh"
-#include "sim/sim_exit.hh"
 #include "ubsim/ubsim_adapter.hh"
 
 namespace gem5 {
@@ -29,7 +28,6 @@ UbsimAdapter::UbsimAdapter(const UbsimAdapterParams& p)
     : memory::AbstractMemory(p),
       portName(p.port_name),
       enableLoopback(p.enable_loopback),
-      yieldOnRequest(p.yield_on_request),
       sourceId(p.source_id),
       defaultTargetId(p.default_target_id),
       remoteRouteBase(p.remote_route_base),
@@ -362,18 +360,6 @@ void UbsimAdapter::enqueueResponseWithoutAccess(PacketPtr pkt, bool forceRespons
     }
 }
 
-void UbsimAdapter::releaseRecvWait(uint64_t delayTicks)
-{
-    if (pendingRecvWaitPkt == nullptr) {
-        return;
-    }
-
-    PacketPtr pkt = pendingRecvWaitPkt;
-    pendingRecvWaitPkt = nullptr;
-    pkt->headerDelay += std::max<uint64_t>(1, delayTicks);
-    enqueueResponseWithoutAccess(pkt);
-}
-
 /**
  * @brief 发送数据包到UBSIM
  *
@@ -399,34 +385,12 @@ bool UbsimAdapter::sendToUbsim(PacketPtr pkt)
     }
 
     if (is_read && isRecvWaitRequest(pkt->getAddr(), pkt->getSize())) {
-        if (!yieldOnRequest) {
-            accessAndEnqueueResponse(pkt);
-            return true;
-        }
-        if (pendingRecvWaitPkt != nullptr) {
-            fatal("Nested explicit recv wait is not supported");
-        }
-        pendingRecvWaitPkt = pkt;
-        // This wait can be issued in the same tick as another UBSIM request
-        // exit.  Make the receive-wait boundary win that event-order race;
-        // otherwise GM observes the older cause and never releases the
-        // pending wait packet.
-        exitSimLoopNow("ubsim recv wait");
+        accessAndEnqueueResponse(pkt);
         return true;
     }
 
     if (is_write && isRecvWaitRequest(pkt->getAddr(), pkt->getSize())) {
         enqueueResponseWithoutAccess(pkt);
-        if (yieldOnRequest) {
-            exitSimLoop("ubsim send wait", 0, curTick());
-        }
-        return true;
-    }
-
-    if (yieldOnRequest && is_write &&
-        inRange(pkt->getAddr(), pkt->getSize(), remoteRouteBase, remoteRouteSize) &&
-        targetIdFor(pkt->getAddr(), pkt->getSize()) == sourceId) {
-        accessAndEnqueueResponse(pkt);
         return true;
     }
 
@@ -470,10 +434,6 @@ bool UbsimAdapter::sendToUbsim(PacketPtr pkt)
     }
 
     pendingRequests[uniqueId] = pkt;
-
-    if (yieldOnRequest) {
-        exitSimLoop("ubsim request issued", 0, curTick());
-    }
 
     return true;
 }
