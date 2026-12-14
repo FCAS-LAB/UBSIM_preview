@@ -585,61 +585,6 @@ index 74d3935..4f639fb 100644
                  NS_LOG_DEBUG("Scheduled task " << taskId);
              }
          }
-diff --git a/src/unified-bus/model/ub-utils.cc b/src/unified-bus/model/ub-utils.cc
-index 9c4f96e..b8cdd39 100644
---- a/src/unified-bus/model/ub-utils.cc
-+++ b/src/unified-bus/model/ub-utils.cc
-@@ -454,6 +454,10 @@ void UbUtils::CreateNode(const string &filename)
-     }
-     file.close();
-     // 创建节点
-+    int deviceNodes = 0;
-+    for(auto it: nodeEle_map) {
-+        if(it.second.nodeTypeStr == "DEVICE") deviceNodes++;
-+    }
-     for (auto it: nodeEle_map) {
-         string nodeIdStr = it.second.nodeIdStr;
-         string nodeTypeStr = it.second.nodeTypeStr;
-@@ -467,6 +471,10 @@ void UbUtils::CreateNode(const string &filename)
-             Ptr<UbController> ubCtrl = CreateObject<UbController>();
-             node->AggregateObject(ubCtrl);
-             ubCtrl->CreateUbFunction();
-+            ubCtrl->CreateMemoryManager();
-+            ubCtrl->GetMemoryManager()->SetNode(node);
-+            ubCtrl->GetMemoryManager()->SetDeviceNodeNum(deviceNodes);
-+            ubCtrl->GetMemoryManager()->Initialize();
-             sw->SetNodeType(UB_DEVICE);
-         } else if (nodeTypeStr == "SWITCH") {
-             sw->SetNodeType(UB_SWITCH);
-@@ -670,6 +678,8 @@ void UbUtils::SetRecord(int fieldCount, string field, TrafficRecord &record)
-         case FIELDCOUNT::DATASIZE:
-             record.dataSize = stoi(field);
-             break;
-+        case FIELDCOUNT::ADDRESS:
-+            record.address = static_cast<uint64_t>(std::stoull(field, nullptr, 16));
-         case FIELDCOUNT::OPTYPE:
-             record.opType = field;
-             break;
-diff --git a/src/unified-bus/model/ub-utils.h b/src/unified-bus/model/ub-utils.h
-index 629a72b..7b5a3c4 100644
---- a/src/unified-bus/model/ub-utils.h
-+++ b/src/unified-bus/model/ub-utils.h
-@@ -32,6 +32,7 @@
- #include "ns3/random-variable-stream.h"
- #include "ns3/enum.h"
- #include "ns3/ub-fault.h"
-+#include "ns3/ub-memory-manager.h"
- using namespace std;
- using namespace ns3;
- 
-@@ -90,6 +91,7 @@ private:
-        SOURCENODE = 1,
-        DESTNODE = 2,
-        DATASIZE,
-+       ADDRESS,
-        OPTYPE,
-        PRIORITY,
-        DELAY,
 diff --git a/scratch/ub-ubsim-host.cc b/scratch/ub-ubsim-host.cc
 new file mode 100644
 index 0000000..7108e35
@@ -1429,3 +1374,333 @@ index 0000000..f4fd593
 +}
 +
 +#endif
+diff --git a/src/unified-bus/model/ub-switch.cc b/src/unified-bus/model/ub-switch.cc
+index 0e5c5558..98a2bc56 100644
+--- a/src/unified-bus/model/ub-switch.cc
++++ b/src/unified-bus/model/ub-switch.cc
+@@ -31,6 +31,11 @@ TypeId UbSwitch::GetTypeId (void)
+                       BooleanValue(false),
+                       MakeBooleanAccessor(&UbSwitch::m_isPFCEnable),
+                       MakeBooleanChecker())
++        .AddAttribute("EnableForwardingPipeline",
++                      "Model the switch node forwardDelay as pipelined forwarding latency.",
++                      BooleanValue(false),
++                      MakeBooleanAccessor(&UbSwitch::m_forwardingPipelineEnabled),
++                      MakeBooleanChecker())
+         .AddTraceSource("LastPacketTraversesNotify",
+                         "Last Packet Traverses, NodeId",
+                         MakeTraceSourceAccessor(&UbSwitch::m_traceLastPacketTraversesNotify),
+@@ -62,6 +67,15 @@ void UbSwitch::Init()
+     m_Ipv4Addr = utils::NodeIdToIp(node->GetId());
+ }
+ 
++void UbSwitch::SetNodeForwardDelay(Time delay)
++{
++    if (m_forwardingPipelineEnabled && m_nodeType == UB_SWITCH) {
++        m_forwardingDelay = delay;
++    } else {
++        m_allocator->SetAttribute("AllocationTime", TimeValue(delay));
++    }
++}
++
+ void UbSwitch::DoDispose()
+ {
+     m_queueManager = nullptr;
+@@ -370,12 +384,11 @@ void UbSwitch::ForwardDataPacket(Ptr<UbPort> port, Ptr<Packet> packet)
+     if (!m_routingProcess->GetSelectShortestPath()) {
+         ChangePakcetRoutingPolicy(packet, true);
+     }
+-    /* 缓存管理 */
+-    uint32_t inPort = port->GetIfIndex();
+-    uint8_t priority = m_datalinkHeader.GetPacketVL();
+-    if (!m_queueManager->CheckIngress(inPort, priority, packet->GetSize())) {
+-        // Drop
+-        NS_LOG_WARN("Ingress memory not enough. Packet Dropped!");
++    const uint32_t inPort = port->GetIfIndex();
++    const uint8_t priority = m_datalinkHeader.GetPacketVL();
++    if (m_forwardingDelay.IsStrictlyPositive()) {
++        Simulator::Schedule(m_forwardingDelay, &UbSwitch::SendPacket, this, packet,
++                            inPort, static_cast<uint32_t>(outPort), priority);
+         return;
+     }
+     SendPacket(packet, inPort, outPort, priority);
+@@ -449,6 +462,10 @@ void UbSwitch::GetLdstRoutingKey(Ptr<Packet> packet, RoutingKey &rtKey)
+  */
+ void UbSwitch::SendPacket(Ptr<Packet> packet, uint32_t inPort, uint32_t outPort, uint32_t priority)
+ {
++    if (!m_queueManager->CheckIngress(inPort, priority, packet->GetSize())) {
++        NS_LOG_WARN("Ingress memory not enough. Packet Dropped!");
++        return;
++    }
+     auto node = GetObject<Node>();
+     Ptr<UbPort> recvPort = DynamicCast<ns3::UbPort>(node->GetDevice(inPort));
+     m_voq[outPort][priority][inPort]->Push(packet);
+diff --git a/src/unified-bus/model/ub-switch.h b/src/unified-bus/model/ub-switch.h
+index f722cdc3..a7ca7850 100644
+--- a/src/unified-bus/model/ub-switch.h
++++ b/src/unified-bus/model/ub-switch.h
+@@ -55,6 +55,7 @@ public:
+     {
+         m_vlNum = vlNum;
+     }
++    void SetNodeForwardDelay(Time delay);
+     UbNodeType_t GetNodeType() {return m_nodeType;}
+     void SetNodeType(UbNodeType_t type) {m_nodeType = type;}
+     uint32_t GetPortsNum() {return m_portsNum;}
+@@ -101,6 +102,8 @@ private:
+     UbNodeType_t m_nodeType;
+     uint32_t m_portsNum = 1025;
+     Ptr<UbSwitchAllocator> m_allocator;
++    bool m_forwardingPipelineEnabled;
++    Time m_forwardingDelay;
+     uint32_t m_vlNum = 16;
+     VirtualOutputQueue_t m_voq; // virtualOutputQueue[outport][priority][inport] for DOD
+     Ptr<UbRoutingProcess> m_routingProcess;   // Router Model
+diff --git a/src/unified-bus/model/ub-utils.cc b/src/unified-bus/model/ub-utils.cc
+index 9c4f96ec..b9dba09d 100644
+--- a/src/unified-bus/model/ub-utils.cc
++++ b/src/unified-bus/model/ub-utils.cc
+@@ -1,6 +1,9 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #include "ub-utils.h"
+ 
++#include <algorithm>
++#include <filesystem>
++
+ namespace utils {
+     
+ void UbUtils::PrintTimestamp(const std::string &message)
+@@ -17,30 +20,41 @@ void UbUtils::PrintTimestamp(const std::string &message)
+     NS_LOG_UNCOND("[" << std::put_time(&localTime, "%H:%M:%S") << "] " << message);
+ }
+ 
+-void UbUtils::ParseTrace(bool isTest)
++namespace {
++
++std::string ShellQuote(const std::string& value)
+ {
+-    BooleanValue val;
+-    g_parse_enable.GetValue(val);
+-    bool ParseEnable = val.Get();
+-    if (ParseEnable) {
+-        PrintTimestamp("Start Parse Trace File.");
+-        
+-        // 从GlobalValue获取路径
+-        StringValue scriptPathValue;
+-        g_python_script_path.GetValue(scriptPathValue);
+-        string python_script_path = scriptPathValue.Get();
+-        
+-        string cmd = "python3 " + python_script_path + " " + trace_path;
+-        if (isTest) {
+-            cmd += " true";
++    std::string quoted = "'";
++    for (char character : value) {
++        if (character == '\'') {
++            quoted += "'\\''";
+         } else {
+-            cmd += " false";
+-        }
+-        int ret = system(cmd.c_str());
+-        if (ret == -1) {
+-            NS_ASSERT_MSG(0, "parse trace failed :" << cmd);
++            quoted += character;
+         }
+     }
++    return quoted + "'";
++}
++
++} // namespace
++
++bool UbUtils::ParseTrace(bool isTest)
++{
++    BooleanValue enabled;
++    g_parse_enable.GetValue(enabled);
++    if (!enabled.Get()) {
++        return true;
++    }
++
++    PrintTimestamp("Start Parse Trace File.");
++    StringValue scriptPath;
++    g_python_script_path.GetValue(scriptPath);
++    const std::string command = "python3 " + ShellQuote(scriptPath.Get()) + " " +
++                                ShellQuote(trace_path) + (isTest ? " true" : " false");
++    if (std::system(command.c_str()) != 0) {
++        std::cerr << "Trace parser failed: " << scriptPath.Get() << std::endl;
++        return false;
++    }
++    return true;
+ }
+ 
+ void UbUtils::Destroy()
+@@ -56,17 +70,11 @@ void UbUtils::Destroy()
+ 
+ void UbUtils::CreateTraceDir()
+ {
+-    size_t last_slash_pos = g_config_path.find_last_of('/');
+-    string dir_path;
+-    if (last_slash_pos != std::string::npos)
+-        dir_path = g_config_path.substr(0, last_slash_pos + 1);
+-    else
+-        NS_ASSERT_MSG(0, "Not find testcase dir");
+-    trace_path = std::string(dir_path);
+-    std::string command = "rm -rf " + dir_path + "runlog && mkdir " + dir_path + "runlog";
+-    // 执行系统命令
+-    if (system(command.c_str()) != 0)
+-        NS_ASSERT_MSG(0, "Failed to execute command: " << command);
++    auto caseDir = std::filesystem::absolute(g_config_path).parent_path();
++    trace_path = caseDir.string() + "/";
++    const auto runlog = caseDir / "runlog";
++    std::filesystem::remove_all(runlog);
++    std::filesystem::create_directory(runlog);
+ }
+ 
+ inline void UbUtils::PrintTraceInfo(string fileName, string info)
+@@ -350,6 +358,9 @@ void UbUtils::CreateTopo(const string &filename)
+     getline(file, line);
+     // node1,port1,node2,port2,bandwidth,delay 0,0,2,0,400Gbps,10ns
+     while (getline(file, line)) {
++        if (!line.empty() && line.back() == '\r') {
++            line.pop_back();
++        }
+         vector<string> row;
+         stringstream ss(line);
+         // 跳过空行、#开头行、纯空格行
+@@ -428,6 +439,9 @@ void UbUtils::CreateNode(const string &filename)
+     // 跳过标题行
+     getline(file, line);
+     while (getline(file, line)) {
++        if (!line.empty() && line.back() == '\r') {
++            line.pop_back();
++        }
+         // 跳过空行、#开头行、纯空格行
+         if (line.empty() || line[0] == '#' || line.find_first_not_of(" \t") == string::npos) {
+             continue;
+@@ -454,6 +468,12 @@ void UbUtils::CreateNode(const string &filename)
+     }
+     file.close();
+     // 创建节点
++    int deviceNodes = 0;
++    for(auto it: nodeEle_map) {
++        if(it.second.nodeTypeStr == "DEVICE") deviceNodes++;
++    }
++    IntegerValue vlCount;
++    g_ub_vl_num.GetValue(vlCount);
+     for (auto it: nodeEle_map) {
+         string nodeIdStr = it.second.nodeIdStr;
+         string nodeTypeStr = it.second.nodeTypeStr;
+@@ -467,6 +487,10 @@ void UbUtils::CreateNode(const string &filename)
+             Ptr<UbController> ubCtrl = CreateObject<UbController>();
+             node->AggregateObject(ubCtrl);
+             ubCtrl->CreateUbFunction();
++            ubCtrl->CreateMemoryManager();
++            ubCtrl->GetMemoryManager()->SetNode(node);
++            ubCtrl->GetMemoryManager()->SetDeviceNodeNum(deviceNodes);
++            ubCtrl->GetMemoryManager()->Initialize();
+             sw->SetNodeType(UB_DEVICE);
+         } else if (nodeTypeStr == "SWITCH") {
+             sw->SetNodeType(UB_SWITCH);
+@@ -478,12 +502,12 @@ void UbUtils::CreateNode(const string &filename)
+             port->SetAddress(Mac48Address::Allocate());
+             node->AddDevice(port);
+         }
++        sw->SetVLNum(vlCount.Get());
+         sw->Init();
+         auto cc = UbCongestionControl::Create(UB_SWITCH);
+         cc->SwitchInit(sw);
+         if (!forwardDelay.empty()) {
+-            auto allocator = sw->GetAllocator();
+-            allocator->SetAttribute("AllocationTime", StringValue(forwardDelay));
++            sw->SetNodeForwardDelay(Time(forwardDelay));
+         }
+     }
+ }
+@@ -609,6 +633,9 @@ void UbUtils::ParseLine(const std::string &line, Connection &conn)
+ 
+ TpConnectionManager UbUtils::CreateTp(const string &filename)
+ {
++    IntegerValue vlCount, priorityCount;
++    g_ub_vl_num.GetValue(vlCount);
++    g_ub_priority_num.GetValue(priorityCount);
+     std::unordered_map<uint32_t, std::vector<uint32_t>> NodeTpns;
+     // key1:node1 key2:node2 value:Connection
+     TpConnectionManager retTpConnectionManager;
+@@ -629,6 +656,8 @@ TpConnectionManager UbUtils::CreateTp(const string &filename)
+         }
+         Connection conn;
+         ParseLine(line, conn);
++        NS_ABORT_MSG_IF(conn.priority >= vlCount.Get() || conn.priority >= priorityCount.Get(),
++                        "Transport-channel priority exceeds the configured Priority/VL range: " << conn.priority);
+         Ptr<Node> sN = NodeList::GetNode(conn.node1);
+         Ptr<Node> rN = NodeList::GetNode(conn.node2);
+ 
+@@ -670,6 +699,9 @@ void UbUtils::SetRecord(int fieldCount, string field, TrafficRecord &record)
+         case FIELDCOUNT::DATASIZE:
+             record.dataSize = stoi(field);
+             break;
++        case FIELDCOUNT::ADDRESS:
++            record.address = field.empty() ? 0 : std::stoull(field, nullptr, 16);
++            break;
+         case FIELDCOUNT::OPTYPE:
+             record.opType = field;
+             break;
+@@ -704,21 +736,25 @@ vector<TrafficRecord> UbUtils::ReadTrafficCSV(const string &filename)
+         return records;
+     }
+     string line;
+-    getline(file, line);  // 跳过标题行
++    getline(file, line);
++    // Both the native nine-column CSV and the UBSIM address-bearing CSV are accepted.
++    const bool hasAddress = std::count(line.begin(), line.end(), ',') == 9;
+     while (getline(file, line)) {
+         stringstream ss(line);
+         if (line.empty() || line[0] == '#' || line.find_first_not_of(" \t") == string::npos) {
+             continue;
+         }
+         string field;
+-        TrafficRecord record;
++        TrafficRecord record{};
+         int fieldCount = 0;
+         while (getline(ss, field, ',')) {
+             // 去除字段前后的空格
+-            field.erase(0, field.find_first_not_of(" \t"));
+-            field.erase(field.find_last_not_of(" \t") + 1);
+-            SetRecord(fieldCount, field, record);
+-            fieldCount++;
++            field.erase(0, field.find_first_not_of(" \t\r"));
++            field.erase(field.find_last_not_of(" \t\r") + 1);
++            if (!hasAddress && fieldCount == static_cast<int>(FIELDCOUNT::ADDRESS)) {
++                ++fieldCount;
++            }
++            SetRecord(fieldCount++, field, record);
+         }
+         UbTrafficGen::Get()->SetPhaseDepend(record.phaseId, record.taskId);
+         records.push_back(record);
+diff --git a/src/unified-bus/model/ub-utils.h b/src/unified-bus/model/ub-utils.h
+index 629a72b5..73814fb3 100644
+--- a/src/unified-bus/model/ub-utils.h
++++ b/src/unified-bus/model/ub-utils.h
+@@ -32,6 +32,7 @@
+ #include "ns3/random-variable-stream.h"
+ #include "ns3/enum.h"
+ #include "ns3/ub-fault.h"
++#include "ns3/ub-memory-manager.h"
+ using namespace std;
+ using namespace ns3;
+ 
+@@ -53,7 +54,7 @@ public:
+     
+     void PrintTimestamp(const std::string &message);
+ 
+-    void ParseTrace(bool isTest = false);
++    bool ParseTrace(bool isTest = false);
+ 
+     void Destroy();
+     
+@@ -90,6 +91,7 @@ private:
+        SOURCENODE = 1,
+        DESTNODE = 2,
+        DATASIZE,
++       ADDRESS,
+        OPTYPE,
+        PRIORITY,
+        DELAY,

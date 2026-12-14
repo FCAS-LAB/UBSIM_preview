@@ -11,10 +11,10 @@
 选择相近的测试作为起点，例如复制 AllReduce：
 
 ```bash
-cp -r benchmark/all_reduce benchmark/my_collective
+cp -r benchmark/gem5/all_reduce benchmark/gem5/my_collective
 ```
 
-在 `benchmark/my_collective/` 中维护以下文件：
+在 `benchmark/gem5/my_collective/` 中维护以下文件：
 
 | 文件 | 操作内容 |
 | --- | --- |
@@ -23,7 +23,7 @@ cp -r benchmark/all_reduce benchmark/my_collective
 | `build.sh` | 设置构建输出名称 |
 | `run.py` | 设置参数、结果提取和校验公式 |
 
-所有算法、协议、配置和启动代码均放在 `benchmark/` 下。
+所有算法、协议、配置和启动代码均放在 `benchmark/gem5/` 下。
 
 ### 2. 设置构建入口
 
@@ -64,8 +64,8 @@ ENV = BenchmarkEnvironment(
 完成算法和校验修改后执行：
 
 ```bash
-HOSTS_LIST="2" bash benchmark/my_collective/build.sh
-python3 benchmark/my_collective/run.py --hosts 2
+HOSTS_LIST="2" bash benchmark/gem5/my_collective/build.sh
+python3 benchmark/gem5/my_collective/run.py --hosts 2
 ```
 
 检查 `summary.json` 中的 `rc`、`valid` 和各 rank 的结果。
@@ -76,11 +76,11 @@ python3 benchmark/my_collective/run.py --hosts 2
 
 | 通信需求 | 参考目录 |
 | --- | --- |
-| token/expert 分发 | `benchmark/moe_dispatch` |
-| expert 结果回传 | `benchmark/moe_combine` |
-| Ring 交换 | `benchmark/all_gather` |
-| Recursive doubling 归约 | `benchmark/all_reduce` |
-| XOR 配对交换 | `benchmark/all_to_all` |
+| token/expert 分发 | `benchmark/gem5/moe_dispatch` |
+| expert 结果回传 | `benchmark/gem5/moe_combine` |
+| Ring 交换 | `benchmark/gem5/all_gather` |
+| Recursive doubling 归约 | `benchmark/gem5/all_reduce` |
+| XOR 配对交换 | `benchmark/gem5/all_to_all` |
 
 创建 MoE 测试时，复制对应目录，并同步调整本地构建参数与运行校验。
 
@@ -116,7 +116,7 @@ int collective_run(uint64_t rank,
 | `result->received` | 累计接收记录数 |
 | `result->checksum` | 保存最终校验值 |
 
-接口定义见 `benchmark/common/guest/collective_kernel.h`。沿用 collective 协议时，在本地协议头中配套调整 `COLLECTIVE_LABEL`、`COLLECTIVE_OP_ID` 和预期结果函数。
+接口定义见 `benchmark/gem5/common/guest/collective_kernel.h`。沿用 collective 协议时，在本地协议头中配套调整 `COLLECTIVE_LABEL`、`COLLECTIVE_OP_ID` 和预期结果函数。
 
 ## 编写结果校验
 
@@ -142,7 +142,7 @@ int collective_run(uint64_t rank,
 
 ## 添加专属配置
 
-根据需要，在 `benchmark/<name>/config/` 下放置完整配置文件：
+根据需要，在 `benchmark/gem5/<name>/config/` 下放置完整配置文件：
 
 | 配置文件 | 用途 |
 | --- | --- |
@@ -153,9 +153,9 @@ int collective_run(uint64_t rank,
 例如：
 
 ```bash
-mkdir -p benchmark/my_collective/config
-cp benchmark/common/templates/ramulator_config.yaml \
-  benchmark/my_collective/config/ramulator_config.yaml
+mkdir -p benchmark/gem5/my_collective/config
+cp benchmark/gem5/common/templates/ramulator_config.yaml \
+  benchmark/gem5/my_collective/config/ramulator_config.yaml
 ```
 
 编辑复制后的文件，保持构建与运行使用的地址、页大小和数据布局一致。

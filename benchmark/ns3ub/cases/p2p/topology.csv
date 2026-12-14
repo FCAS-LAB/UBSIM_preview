@@ -1,0 +1,17 @@
+nodeId1,portId1,nodeId2,portId2,bandwidth,delay
+0,0,16,0,800Gbps,30ns
+1,0,16,1,800Gbps,30ns
+2,0,16,2,800Gbps,30ns
+3,0,16,3,800Gbps,30ns
+4,0,16,4,800Gbps,30ns
+5,0,16,5,800Gbps,30ns
+6,0,16,6,800Gbps,30ns
+7,0,16,7,800Gbps,30ns
+8,0,16,8,800Gbps,30ns
+9,0,16,9,800Gbps,30ns
+10,0,16,10,800Gbps,30ns
+11,0,16,11,800Gbps,30ns
+12,0,16,12,800Gbps,30ns
+13,0,16,13,800Gbps,30ns
+14,0,16,14,800Gbps,30ns
+15,0,16,15,800Gbps,30ns

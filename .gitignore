@@ -46,4 +46,4 @@ env/
 /sims/gem5_adapter/bin/
 build-*/
 artifacts/
-/benchmark/*/runtime/
+/benchmark/gem5/*/runtime/

@@ -16,7 +16,7 @@ class Runtime:
 
     def __init__(self, work: Path, config_dir: Path):
         self.WORK = work
-        self.UBSIM = Path(os.environ.get("UBSIM_BASELINE", str(Path(__file__).resolve().parents[2])))
+        self.UBSIM = Path(os.environ.get("UBSIM_BASELINE", str(Path(__file__).resolve().parents[3])))
         self.RUNTIME = Path(os.environ.get("UBSIM_RUNTIME", str(self.UBSIM)))
         # An explicit baseline retains the original external-template override.
         external = self.UBSIM / "example/gem5-ns3ub-ramulator"

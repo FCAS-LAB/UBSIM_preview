@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <exception>
 #include <initializer_list>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -105,14 +106,15 @@ bool IsAnyKey(const std::string& key, std::initializer_list<const char*> aliases
     return false;
 }
 
-bool ParseAndAssignUInt64(const std::string& value, const char* fieldName, uint64_t* destination, bool* fieldPresent)
+template <typename UInt>
+bool ParseAndAssignUnsigned(const std::string& value, const char* fieldName, UInt* destination, bool* fieldPresent)
 {
     uint64_t parsed = 0;
-    if (!ParseUInt64(value, &parsed)) {
+    if (!ParseUInt64(value, &parsed) || parsed > std::numeric_limits<UInt>::max()) {
         LogError("PortParamsLoader", "invalid {}: {}", fieldName, value);
         return false;
     }
-    *destination = parsed;
+    *destination = static_cast<UInt>(parsed);
     *fieldPresent = true;
     return true;
 }
@@ -137,16 +139,16 @@ bool ApplyPortField(const std::string& key, const std::string& value, PortParams
     }
     if (IsAnyKey(key, {"queueEntryBytes", "entrySize", "entryBytes"})) {
         // 同一语义支持多种历史别名。
-        return ParseAndAssignUInt64(value, "queueEntryBytes", &params->channel.entrySize, &fields->hasEntrySize);
+        return ParseAndAssignUnsigned(value, "queueEntryBytes", &params->channel.entrySize, &fields->hasEntrySize);
     }
     if (IsAnyKey(key, {"queueEntries", "entries"})) {
-        return ParseAndAssignUInt64(value, "queueEntries", &params->channel.queueEntries, &fields->hasQueueEntries);
+        return ParseAndAssignUnsigned(value, "queueEntries", &params->channel.queueEntries, &fields->hasQueueEntries);
     }
     if (key == "linkLatency") {
-        return ParseAndAssignUInt64(value, "linkLatency", &params->channel.linkLatency, &fields->hasLinkLatency);
+        return ParseAndAssignUnsigned(value, "linkLatency", &params->channel.linkLatency, &fields->hasLinkLatency);
     }
     if (key == "syncInterval") {
-        return ParseAndAssignUInt64(value, "syncInterval", &params->channel.syncInterval, &fields->hasSyncInterval);
+        return ParseAndAssignUnsigned(value, "syncInterval", &params->channel.syncInterval, &fields->hasSyncInterval);
     }
     if (IsAnyKey(key, {"syncMode", "syncMethod"})) {
         SyncMode mode = SyncMode::kDisabled;

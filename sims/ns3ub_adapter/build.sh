@@ -22,6 +22,7 @@ PATCH_FILE="$SCRIPT_DIR/ns3ub.patch"
 TARGET_TAG="v1.0.0"
 NS3UBTOOLS_DIR="$TARGET_DIR/scratch/ns-3-ub-tools"
 NS3UBTOOLS_PATCH_FILE="$SCRIPT_DIR/ns3ub-tools.patch"
+JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 
 echo "==== 正在初始化环境 ===="
 echo "仓库根路径: $REPO_ROOT"
@@ -36,12 +37,12 @@ function ensure_ubsim_core() {
     fi
 
     echo "未检测到 $lib_path，先构建 UBSIM core library..."
-    cmake -S "$REPO_ROOT" -B "$REPO_ROOT/build" \
-        -DCMAKE_BUILD_TYPE=Release \
+    cmake -S "$REPO_ROOT" -B "$REPO_ROOT/build/ns3ub-core" \
+        -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
         -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$REPO_ROOT/bin" \
         -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY="$REPO_ROOT/bin" \
         -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$REPO_ROOT/bin"
-    cmake --build "$REPO_ROOT/build" --target ubsim --parallel "$(nproc)"
+    cmake --build "$REPO_ROOT/build/ns3ub-core" --target ubsim --parallel "$JOBS"
 }
 
 ensure_ubsim_core
@@ -56,8 +57,7 @@ else
 fi
 
 if [ -e "$TARGET_DIR/.git" ]; then
-    echo "==== 校验 ns-3-ub 检出状态（目标 Tag: $TARGET_TAG） ===="
-    git -C "$TARGET_DIR" config --global --add safe.directory "$TARGET_DIR" || true
+    echo "==== 校验 ns-3-ub 检出状态（目标 Tag: ${TARGET_TAG}） ===="
     if git -C "$TARGET_DIR" rev-parse -q --verify "refs/tags/$TARGET_TAG" >/dev/null 2>&1; then
         git -C "$TARGET_DIR" checkout -q "$TARGET_TAG"
         git -C "$TARGET_DIR" reset --hard -q "$TARGET_TAG"
@@ -79,22 +79,23 @@ fi
 # --- 3. 应用 Patch ---
 echo "==== 正在应用补丁 ===="
 cd "$TARGET_DIR"
-git config --global --add safe.directory "$TARGET_DIR" || true
 if [ -f "$PATCH_FILE" ]; then
     # 尝试应用补丁
     if git apply --check "$PATCH_FILE" > /dev/null 2>&1; then
         git apply "$PATCH_FILE"
         echo "补丁应用成功。"
+    elif git apply --reverse --check "$PATCH_FILE" >/dev/null 2>&1; then
+        echo "补丁已应用。"
     else
-        echo "提示：补丁可能已经应用过，跳过此步。"
+        git apply --check "$PATCH_FILE"
     fi
 else
-    echo "警告：未找到补丁文件 $PATCH_FILE"
+    echo "错误：未找到补丁文件 $PATCH_FILE" >&2
+    exit 1
 fi
 
 echo "==== 正在应用NS3UB TOOLS补丁 ===="
 cd "$NS3UBTOOLS_DIR"
-git config --global --add safe.directory "$NS3UBTOOLS_DIR" || true
 
 # 默认版本较老，切换到 b8667，与ZJ代码仓保持一致
 git checkout b8667a65b71fd33b948a160226db93d130d2201d
@@ -105,11 +106,14 @@ if [ -f "$NS3UBTOOLS_PATCH_FILE" ]; then
     if git apply --check "$NS3UBTOOLS_PATCH_FILE" > /dev/null 2>&1; then
         git apply "$NS3UBTOOLS_PATCH_FILE"
         echo "补丁应用成功。"
+    elif git apply --reverse --check "$NS3UBTOOLS_PATCH_FILE" >/dev/null 2>&1; then
+        echo "补丁已应用。"
     else
-        echo "提示：补丁可能已经应用过，跳过此步。"
+        git apply --check "$NS3UBTOOLS_PATCH_FILE"
     fi
 else
-    echo "警告：未找到补丁文件 $NS3UBTOOLS_PATCH_FILE"
+    echo "错误：未找到补丁文件 $NS3UBTOOLS_PATCH_FILE" >&2
+    exit 1
 fi
 
 # --- 4. 迁移适配器文件 ---
@@ -145,7 +149,7 @@ for dir in channel logging message port timing utils; do
 done
 
 echo "adapter overlay 文件检查:"
-find "$DEST_SRC_DIR/adapter" -maxdepth 3 -type f | sort | sed "s#^$DEST_SRC_DIR/##" | head -50
+find "$DEST_SRC_DIR/adapter" -maxdepth 3 -type f | sort | sed -n "1,50s#^$DEST_SRC_DIR/##p"
 
 for required in \
     "$DEST_SRC_DIR/ubsim-network-control.h" \
@@ -201,14 +205,20 @@ if [ -f "$UB_CMAKE" ]; then
 fi
 
 # --- 5. 编译构建 ---
-echo "==== 正在配置与构建 ns-3-ub (Tag: $TARGET_TAG) ===="
+echo "==== 正在配置与构建 ns-3-ub (Tag: ${TARGET_TAG}) ===="
 cd "$TARGET_DIR"
 
 # 赋予 ns3 脚本执行权限（防止拉下来的代码权限不对）
 chmod +x ./ns3
 
 rm -rf cmake-cache build
-./ns3 configure -- -DCMAKE_EXE_LINKER_FLAGS=-pthread -DCMAKE_SHARED_LINKER_FLAGS=-pthread
-./ns3 build
+if [[ "${1:-}" == "--host-only" ]]; then
+    ./ns3 configure --enable-modules=unified-bus,ubsim,point-to-point,config-store,applications \
+        -- -DCMAKE_EXE_LINKER_FLAGS=-pthread -DCMAKE_SHARED_LINKER_FLAGS=-pthread
+    ./ns3 build ub-ubsim-host -j "$JOBS"
+else
+    ./ns3 configure -- -DCMAKE_EXE_LINKER_FLAGS=-pthread -DCMAKE_SHARED_LINKER_FLAGS=-pthread
+    ./ns3 build -j "$JOBS"
+fi
 
 echo "==== 构建完成！ ===="

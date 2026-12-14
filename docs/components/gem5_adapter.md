@@ -26,8 +26,8 @@ test -x sims/gem5_adapter/bin/gem5_hello
 完成 NS-3-UB 与 Ramulator2 构建后执行：
 
 ```bash
-HOSTS_LIST="2" bash benchmark/all_reduce/build.sh
-python3 benchmark/all_reduce/run.py --hosts 2
+HOSTS_LIST="2" bash benchmark/gem5/all_reduce/build.sh
+python3 benchmark/gem5/all_reduce/run.py --hosts 2
 ```
 
 ---

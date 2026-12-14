@@ -16,7 +16,8 @@
 
 | 文档 | 操作内容 |
 | --- | --- |
-| [Benchmark 使用](benchmark.md) | 构建和运行五种通信测试，设置参数和输出目录 |
+| [Benchmark 导航](../benchmark/README.md) | 独立 NS-3-UB 与联合仿真用法 |
+| [gem5 联合仿真](benchmark.md) | 构建和运行五种联合仿真通信测试 |
 | [测试操作](testing.md) | 执行核心库单元测试、单组及批量通信测试，检查结果与日志 |
 | [日志分析](analyze.md) | 生成统计报告、注册自定义指标 |
 

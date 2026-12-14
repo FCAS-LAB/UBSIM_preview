@@ -615,3 +615,120 @@ index b676c67..8c84bf4 100644
     
      # step3: 生成配置文件,build_graph_config会生成一系列中间数据,最终生成dcn2.0_config.xml文件
      graph.build_graph_config()
+diff --git a/trace_analysis/parse_trace.py b/trace_analysis/parse_trace.py
+index 48db3ef..a1eea4c 100644
+--- a/trace_analysis/parse_trace.py
++++ b/trace_analysis/parse_trace.py
+@@ -1,4 +1,5 @@
+ # -*- coding: utf-8 -*-
++import subprocess
+ import sys
+ import os
+ 
+@@ -24,8 +25,5 @@ if __name__ == "__main__":
+ 
+     # 使用当前解释器调用子脚本，避免环境不一致
+     py = sys.executable or "python3"
+-    cmd1 = f"\"{py}\" \"{task_stats_script}\" {sys.argv[1]} {flag_str}"
+-    cmd2 = f"\"{py}\" \"{cal_throughput_script}\" {sys.argv[1]} {flag_str}"
+-
+-    os.system(cmd1)
+-    os.system(cmd2)
++    for script in (task_stats_script, cal_throughput_script):
++        subprocess.run([py, script, sys.argv[1], flag_str], check=True)
+diff --git a/trace_analysis/task_statistics.py b/trace_analysis/task_statistics.py
+index 9c926ae..b857903 100644
+--- a/trace_analysis/task_statistics.py
++++ b/trace_analysis/task_statistics.py
+@@ -3,7 +3,6 @@ import os
+ import csv
+ from glob import glob
+ import re
+-import pandas as pd
+ import sys
+ 
+ # 定义字段提取函数
+@@ -94,62 +93,27 @@ def process_files_to_csv(input_folder,csv_file, output_csv, pattern="*.tr"):
+         except Exception as e:
+             print(f"处理文件 {file_path} 时出错: {e}")
+ 
+-    #print("packet_data:",packet_data)
+-
+-    filterData = filterRedundantData(packet_data)
+-
+-    # # 匹配数据并生成CSV
+-    merged_data = []
+-    for task_id in task_data:
+-        task_Data = task_data[task_id]
+-        packe_Data= filterData[task_id]
+-        # 使用字典推导式获取特定事件的timestamp
+-        timestamps = {
+-            item['event']: item['timestamp']
+-            for item in task_Data
+-            if item['event'] in ['Starts', 'Completes']
+-        }
+-
+-        merged_entry = {
+-            'Task ID': task_id,
+-            'Task Start Time': timestamps.get('Starts', None),
+-            'Task End Time': timestamps.get('Completes', None),
+-            'First Packet Sends':packe_Data['First Packet Sends'],
+-            'Last Packet ACKs':packe_Data['Last Packet ACKs']
+-        }
+-        merged_data.append(merged_entry)
+-
+-    # 读取CSV文件
+-    #csv_file = 'file.csv'  # 替换为traffic-config.csv
+-    df = pd.read_csv(csv_file, delimiter=',')
+-
+-    # 确保DataFrame中存在新列
+-    df['taskStartTime(us)'] = None
+-    df['taskCompletesTime(us)'] = None
+-    df['firstPacketSends(us)'] = None
+-    df['lastPacketACKs(us)'] = None
+-    df['taskThroughput(Gbps)'] = None
+-
+-    # 遍历任务详细信息列表
+-    for task in merged_data:
+-        task_id = int(task['Task ID'])
+-        task_start_time = float(task['Task Start Time'])
+-        task_end_time = float(task['Task End Time'])
+-        first_packet_sends = float(task['First Packet Sends'])
+-        if (task['Last Packet ACKs'] == None):
+-            last_packet_ACKs = 0
+-        else:
+-            last_packet_ACKs = float(task['Last Packet ACKs'])
+-        task_throughput = round((((df['dataSize(Byte)']*8)/ (1000 ** 3)) / ((task_end_time - task_start_time)/1000000)), 4)
+-
+-        # 将新数据添加到DataFrame中
+-        df.loc[df['taskId'] == task_id, 'taskStartTime(us)'] = task_start_time
+-        df.loc[df['taskId'] == task_id, 'taskCompletesTime(us)'] = task_end_time
+-        df.loc[df['taskId'] == task_id, 'firstPacketSends(us)'] = first_packet_sends
+-        df.loc[df['taskId'] == task_id, 'lastPacketACKs(us)'] = last_packet_ACKs
+-        df.loc[df['taskId'] == task_id, 'taskThroughput(Gbps)'] = task_throughput
+-    # 保存修改后的DataFrame到新的CSV文件
+-    df.to_csv(output_csv, index=False)
++    packet_times = filterRedundantData(packet_data)
++    fields = [
++        'taskStartTime(us)', 'taskCompletesTime(us)', 'firstPacketSends(us)',
++        'lastPacketACKs(us)', 'taskThroughput(Gbps)',
++    ]
++    with open(csv_file, newline='', encoding='utf-8-sig') as traffic, open(output_csv, 'w', newline='') as output:
++        rows = csv.DictReader(line for line in traffic if line.strip() and not line.startswith('#'))
++        writer = csv.DictWriter(output, fieldnames=rows.fieldnames + fields)
++        writer.writeheader()
++        for row in rows:
++            task_id = row['taskId'].strip()
++            events = {event['event']: event['timestamp'] for event in task_data.get(task_id, [])}
++            packets = packet_times.get(task_id, {})
++            start = events.get('Starts')
++            end = events.get('Completes')
++            row.update(zip(fields, (start, end, packets.get('First Packet Sends'), packets.get('Last Packet ACKs'))))
++            if start is not None and end is not None:
++                elapsed_us = float(end) - float(start)
++                if elapsed_us > 0:
++                    row['taskThroughput(Gbps)'] = round(int(row['dataSize(Byte)']) * 8 / (1000 * elapsed_us), 4)
++            writer.writerow(row)
+ 
+ 
+ if __name__ == "__main__":

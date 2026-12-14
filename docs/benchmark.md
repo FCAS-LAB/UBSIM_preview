@@ -1,6 +1,6 @@
-# UBSIM 通信测试
+# UBSIM 联合仿真通信测试
 
-使用 MoE Dispatch、MoE Combine、AllGather、AllReduce 和 All-to-All 进行通信测试。以下命令在项目根目录执行。
+使用 MoE Dispatch、MoE Combine、AllGather、AllReduce 和 All-to-All 进行通信测试。以下命令在项目根目录执行。只使用 NS-3-UB 时，见 [独立运行说明](../benchmark/ns3ub/README.md)。
 
 ---
 
@@ -15,13 +15,13 @@
 以双节点 AllReduce 为例：
 
 ```bash
-HOSTS_LIST="2" bash benchmark/all_reduce/build.sh
+HOSTS_LIST="2" bash benchmark/gem5/all_reduce/build.sh
 ```
 
 ### 3. 运行测试
 
 ```bash
-python3 benchmark/all_reduce/run.py --hosts 2
+python3 benchmark/gem5/all_reduce/run.py --hosts 2
 ```
 
 ### 4. 检查结果
@@ -34,20 +34,20 @@ python3 benchmark/all_reduce/run.py --hosts 2
 
 | 测试类型 | 入口目录 | 操作 |
 | --- | --- | --- |
-| MoE Dispatch | `benchmark/moe_dispatch` | 按 token/expert 路由分发记录 |
-| MoE Combine | `benchmark/moe_combine` | 将 expert 结果回传至 token 所属 rank |
-| AllGather | `benchmark/all_gather` | 收集各 rank 的数据块 |
-| AllReduce | `benchmark/all_reduce` | 归约各 rank 的数据 |
-| All-to-All | `benchmark/all_to_all` | 交换各源与目的 rank 的数据 |
+| MoE Dispatch | `benchmark/gem5/moe_dispatch` | 按 token/expert 路由分发记录 |
+| MoE Combine | `benchmark/gem5/moe_combine` | 将 expert 结果回传至 token 所属 rank |
+| AllGather | `benchmark/gem5/all_gather` | 收集各 rank 的数据块 |
+| AllReduce | `benchmark/gem5/all_reduce` | 归约各 rank 的数据 |
+| All-to-All | `benchmark/gem5/all_to_all` | 交换各源与目的 rank 的数据 |
 
 ## 构建多个规模
 
 ```bash
-HOSTS="2 4 8 16 32" bash benchmark/moe_dispatch/build.sh
-HOSTS="2 4 8 16 32" bash benchmark/moe_combine/build.sh
-HOSTS_LIST="2 4 8 16 32" bash benchmark/all_gather/build.sh
-HOSTS_LIST="2 4 8 16 32" bash benchmark/all_reduce/build.sh
-HOSTS_LIST="2 4 8 16 32" bash benchmark/all_to_all/build.sh
+HOSTS="2 4 8 16 32" bash benchmark/gem5/moe_dispatch/build.sh
+HOSTS="2 4 8 16 32" bash benchmark/gem5/moe_combine/build.sh
+HOSTS_LIST="2 4 8 16 32" bash benchmark/gem5/all_gather/build.sh
+HOSTS_LIST="2 4 8 16 32" bash benchmark/gem5/all_reduce/build.sh
+HOSTS_LIST="2 4 8 16 32" bash benchmark/gem5/all_to_all/build.sh
 ```
 
 | 参数名 | 适用测试 | 说明 |
@@ -65,11 +65,11 @@ HOSTS_LIST="2 4 8 16 32" bash benchmark/all_to_all/build.sh
 ## 运行命令
 
 ```bash
-python3 benchmark/moe_dispatch/run.py --hosts 4
-python3 benchmark/moe_combine/run.py --hosts 4
-python3 benchmark/all_gather/run.py --hosts 4
-python3 benchmark/all_reduce/run.py --hosts 4
-python3 benchmark/all_to_all/run.py --hosts 4
+python3 benchmark/gem5/moe_dispatch/run.py --hosts 4
+python3 benchmark/gem5/moe_combine/run.py --hosts 4
+python3 benchmark/gem5/all_gather/run.py --hosts 4
+python3 benchmark/gem5/all_reduce/run.py --hosts 4
+python3 benchmark/gem5/all_to_all/run.py --hosts 4
 ```
 
 | 参数名 | 类型 | 必填 | 说明 |
@@ -79,7 +79,7 @@ python3 benchmark/all_to_all/run.py --hosts 4
 查看入口帮助：
 
 ```bash
-python3 benchmark/all_reduce/run.py --help
+python3 benchmark/gem5/all_reduce/run.py --help
 ```
 
 ## 输出目录
@@ -110,7 +110,7 @@ python3 benchmark/all_reduce/run.py --help
 
 ## 自定义运行配置
 
-在 `benchmark/<name>/config/` 中放置需要使用的模板：
+在 `benchmark/gem5/<name>/config/` 中放置需要使用的模板：
 
 | 文件 | 设置内容 |
 | --- | --- |
@@ -121,9 +121,9 @@ python3 benchmark/all_reduce/run.py --help
 例如，自定义 AllReduce 的内存配置：
 
 ```bash
-mkdir -p benchmark/all_reduce/config
-cp benchmark/common/templates/ramulator_config.yaml \
-  benchmark/all_reduce/config/ramulator_config.yaml
+mkdir -p benchmark/gem5/all_reduce/config
+cp benchmark/gem5/common/templates/ramulator_config.yaml \
+  benchmark/gem5/all_reduce/config/ramulator_config.yaml
 ```
 
 编辑复制后的完整配置文件，再运行对应测试。

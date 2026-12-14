@@ -9,8 +9,8 @@
 完成 [组件构建](build_sims.md) 后，运行双节点 AllReduce：
 
 ```bash
-HOSTS_LIST="2" bash benchmark/all_reduce/build.sh
-python3 benchmark/all_reduce/run.py --hosts 2
+HOSTS_LIST="2" bash benchmark/gem5/all_reduce/build.sh
+python3 benchmark/gem5/all_reduce/run.py --hosts 2
 ```
 
 通过条件为入口返回 0，且 `summary.json` 中 `rc=0`、`valid=true`。
@@ -22,7 +22,7 @@ python3 benchmark/all_reduce/run.py --hosts 2
 ```bash
 python3 simulate.py --help
 python3 analyze.py --help
-python3 benchmark/all_reduce/run.py --help
+python3 benchmark/gem5/all_reduce/run.py --help
 ```
 
 ## 核心库构建与测试
@@ -46,10 +46,10 @@ bash script/build_and_test.sh
 ## 构建测试矩阵
 
 ```bash
-HOSTS="2 4 8 16 32" bash benchmark/moe_dispatch/build.sh
-HOSTS="2 4 8 16 32" bash benchmark/moe_combine/build.sh
+HOSTS="2 4 8 16 32" bash benchmark/gem5/moe_dispatch/build.sh
+HOSTS="2 4 8 16 32" bash benchmark/gem5/moe_combine/build.sh
 for name in all_gather all_reduce all_to_all; do
-    HOSTS_LIST="2 4 8 16 32" bash "benchmark/$name/build.sh"
+    HOSTS_LIST="2 4 8 16 32" bash "benchmark/gem5/$name/build.sh"
 done
 ```
 
@@ -61,7 +61,7 @@ done
 failed=0
 for hosts in 2 4 8 16 32; do
     for name in moe_dispatch moe_combine all_gather all_reduce all_to_all; do
-        if python3 "benchmark/$name/run.py" --hosts "$hosts"; then
+        if python3 "benchmark/gem5/$name/run.py" --hosts "$hosts"; then
             echo "$name H$hosts PASS"
         else
             echo "$name H$hosts FAIL"

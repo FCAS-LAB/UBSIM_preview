@@ -1,5 +1,7 @@
 # UBSIM NS-3-UB 适配器
 
+独立运行方式见 [NS-3-UB Benchmark](../../benchmark/ns3ub/README.md)。
+
 使用 NS-3-UB 配置网络节点、链路和路由，并连接 gem5 与内存仿真器。以下命令在项目根目录执行。
 
 ---
@@ -27,8 +29,8 @@ test -x sims/ns-3-ub/build/scratch/ns3.44-ub-ubsim-host-default
 完成 gem5 和 Ramulator2 构建后执行：
 
 ```bash
-HOSTS_LIST="2" bash benchmark/all_reduce/build.sh
-python3 benchmark/all_reduce/run.py --hosts 2
+HOSTS_LIST="2" bash benchmark/gem5/all_reduce/build.sh
+python3 benchmark/gem5/all_reduce/run.py --hosts 2
 ```
 
 ---

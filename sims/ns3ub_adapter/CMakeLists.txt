@@ -6,7 +6,8 @@ include_directories(${ubsim_path}/src)
 find_package(fmt REQUIRED)
 find_package(spdlog REQUIRED)
 
-find_library(ZMQ_LIB NAMES zmq libzmq REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(ZMQ REQUIRED IMPORTED_TARGET libzmq)
 
 build_lib(
   LIBNAME ns3ubsim
@@ -19,7 +20,7 @@ build_lib(
   LIBRARIES_TO_LINK ${libinternet}
                     ${libnetwork}
                     ${ubsim_path}/bin/libubsim.a
-                    ${ZMQ_LIB}
+                    PkgConfig::ZMQ
                     spdlog::spdlog
                     fmt::fmt
 )

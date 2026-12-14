@@ -26,8 +26,8 @@ bin/ramulator2_adapter --help
 完成 gem5 和 NS-3-UB 构建后执行：
 
 ```bash
-HOSTS_LIST="2" bash benchmark/all_reduce/build.sh
-python3 benchmark/all_reduce/run.py --hosts 2
+HOSTS_LIST="2" bash benchmark/gem5/all_reduce/build.sh
+python3 benchmark/gem5/all_reduce/run.py --hosts 2
 ```
 
 ---
@@ -96,7 +96,7 @@ MemorySystem:
 | `Controller.RowPolicy` | 行策略 |
 | `AddrMapper` | 地址映射方式 |
 
-自定义 benchmark 的内存参数时，将完整 YAML 文件放入 `benchmark/<name>/config/ramulator_config.yaml`，再运行对应入口。
+自定义 benchmark 的内存参数时，将完整 YAML 文件放入 `benchmark/gem5/<name>/config/ramulator_config.yaml`，再运行对应入口。
 
 ## 重新构建
 

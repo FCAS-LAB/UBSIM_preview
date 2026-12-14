@@ -1,0 +1,5 @@
+taskId,sourceNode,destNode,dataSize(Byte),PhysicalAddress,opType,priority,delay,phaseId,dependOnPhases
+0,0,3,4096,0x80000000,URMA_WRITE,7,10ns,0,
+1,1,2,8192,0x80000100,URMA_WRITE,2,10ns,0,
+2,2,0,512,0x80000200,MEM_STORE,1,11ns,1,0
+3,0,2,512,0x80000200,MEM_LOAD,1,13ns,2,1
