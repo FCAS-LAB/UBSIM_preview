@@ -17,6 +17,8 @@ CATALOG = CASES / "集合通信"
 DEFAULT_TOPOLOGY = CASES / "topoexample/lingqu_512_800g"
 CARD_COUNT = 512
 TOP_K = 8
+KV_FANOUT = 8
+KV_CLIENT_COUNT = CARD_COUNT // 2
 EP_COUNTS = (128, 256, 512)
 KIB = 1024
 MIB = KIB**2
@@ -25,14 +27,15 @@ SEED = 0
 
 
 def paired_nodes():
+    nodes = list(range(CARD_COUNT))
+    random.Random(SEED).shuffle(nodes)
     midpoint = CARD_COUNT // 2
-    receivers = random.Random(SEED).sample(range(midpoint, CARD_COUNT), midpoint)
-    return list(enumerate(receivers))
+    return zip(nodes[:midpoint], nodes[midpoint:])
 
 
-def sender_split(experts: int, batch: int):
-    """Use the supplied MoE generator's per-sender random partition and EP placement."""
-    rng = random.Random(SEED)
+def sender_split(experts: int, batch: int, seed: int = SEED):
+    """Share one random top-k across each sender's tokens and partition its total bytes."""
+    rng = random.Random(seed)
     nodes = range(experts)
     sender_bytes = batch * TOKEN_EXPERT_BYTES * TOP_K
     for source in nodes:
@@ -43,9 +46,9 @@ def sender_split(experts: int, batch: int):
                 yield source, destination, end - start
 
 
-def token_routing(experts: int, batch: int):
+def token_routing(experts: int, batch: int, seed: int = SEED):
     """Sample experts independently for each token and aggregate bytes by endpoint pair."""
-    rng = random.Random(SEED)
+    rng = random.Random(seed)
     nodes = range(experts)
     for source in nodes:
         counts = Counter()
@@ -56,16 +59,23 @@ def token_routing(experts: int, batch: int):
                 yield source, destination, count * TOKEN_EXPERT_BYTES
 
 
+def kv_reads(total_bytes: int):
+    rng = random.Random(SEED)
+    size = total_bytes // KV_FANOUT
+    for source in range(KV_CLIENT_COUNT):
+        for destination in rng.sample(range(KV_CLIENT_COUNT, CARD_COUNT), KV_FANOUT):
+            yield source, destination, size
+
+
 def traffic_rows(case_id: int):
+    start = 0
     if case_id <= 3:
-        size = (512, 10, 1)[case_id - 1] * MIB
-        pairs = paired_nodes()
-        if case_id == 1:
-            pairs += [(destination, source) for source, destination in pairs]
-        writes = ((source, destination, size) for source, destination in pairs)
+        size = (512, 20, 1)[case_id - 1] * MIB
+        writes = ((source, destination, size) for source, destination in paired_nodes())
     elif case_id <= 6:
-        size = (512, 10, 1)[case_id - 4] * MIB
-        # Upstream's pairwise order with all peers in the same phase.
+        total_bytes = (1024, 128, 16)[case_id - 4] * MIB
+        # Divide the per-sender budget among the remote ranks with byte-exact equal flows.
+        size = total_bytes // (CARD_COUNT - 1)
         writes = ((source, (source + offset) % CARD_COUNT, size)
                   for offset in range(1, CARD_COUNT) for source in range(CARD_COUNT))
     elif case_id <= 15:
@@ -75,13 +85,16 @@ def traffic_rows(case_id: int):
         batch_index, ep_index = divmod(case_id - 16, len(EP_COUNTS))
         writes = token_routing(EP_COUNTS[ep_index], (256, 128, 64)[batch_index])
     else:
-        size = (1024 * MIB, 512 * MIB, 16 * KIB)[(case_id - 25) % 3]
+        variant = (case_id - 25) % 3
+        kv_total_bytes = (1024 * MIB, 512 * MIB, 16 * KIB)[variant]
         # MEM packets encode the task ID in a 16-bit wire field. Assign the read IDs first.
-        for task_id, (source, destination) in enumerate(paired_nodes()):
-            yield task_id, source, destination, size, "MEM_LOAD", 1, "0ns", 0, ""
-        writes = sender_split(256, 64 * KIB) if case_id <= 27 else token_routing(256, 256)
+        for task_id, (source, destination, read_size) in enumerate(kv_reads(kv_total_bytes)):
+            yield task_id, source, destination, read_size, "MEM_LOAD", 1, "0ns", 0, ""
+        start = KV_CLIENT_COUNT * KV_FANOUT
+        seed = variant + 1
+        writes = (sender_split(256, 64 * KIB, seed) if case_id <= 27
+                  else token_routing(256, 256, seed))
 
-    start = CARD_COUNT // 2 if case_id >= 25 else 0
     for task_id, (source, destination, size) in enumerate(writes, start):
         yield task_id, source, destination, size, "URMA_WRITE", 7, "0ns", 0, ""
 

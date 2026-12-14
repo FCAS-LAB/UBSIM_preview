@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+from collections import Counter
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,6 +19,7 @@ SMOKE = ROOT / "benchmark/ns3ub/smoke"
 RUNNER = ROOT / "scripts/run_ns3ub.py"
 PREPARE = ROOT / "scripts/prepare_ns3ub_case.py"
 CASES = ROOT / "benchmark/ns3ub/cases"
+LINGQU = CASES / "集合通信"
 SHARED_800G = CASES / "topoexample/lingqu_512_800g"
 SHARED_400G = CASES / "topoexample/lingqu_512_400g"
 CROSS_LEAF_TRAFFIC = (
@@ -36,6 +38,37 @@ class TestTrafficInput(unittest.TestCase):
             read_traffic(too_large)
         with self.assertRaisesRegex(ValueError, "MEM task size"):
             read_traffic(payload.replace(b"URMA_WRITE", b"MEM_LOAD"))
+
+    def test_lingqu_p2p_uses_one_flow_per_random_pair(self):
+        for name, mib in (("01_512mb", 512), ("02_20mb", 20), ("03_1mb", 1)):
+            with self.subTest(case=name):
+                tasks = read_traffic((LINGQU / "p2p" / name / "traffic.csv").read_bytes())
+                endpoints = Counter(node for task in tasks.values()
+                                    for node in (task.source, task.destination))
+                self.assertEqual(endpoints, Counter(range(512)))
+                self.assertEqual({task.data_size for task in tasks.values()}, {mib * 1024**2})
+                self.assertTrue(any(task.source // 256 == task.destination // 256
+                                    for task in tasks.values()))
+
+    def test_lingqu_all2all_divides_total_across_remote_ranks(self):
+        for name, mib in (("04_1gb_total", 1024), ("05_128mb_total", 128), ("06_16mb_total", 16)):
+            with self.subTest(case=name):
+                tasks = read_traffic((LINGQU / "all2all" / name / "traffic.csv").read_bytes())
+                source_counts = Counter(task.source for task in tasks.values())
+                self.assertEqual(source_counts, dict.fromkeys(range(512), 511))
+                self.assertEqual({task.data_size for task in tasks.values()}, {mib * 1024**2 // 511})
+
+    def test_lingqu_mixed_kv_reads_split_each_client_budget(self):
+        for path in sorted((LINGQU / "mixed").glob("[0-9][0-9]_*/traffic.csv")):
+            case_id = int(path.parent.name.split("_", 1)[0])
+            size = (128 * 1024**2, 64 * 1024**2, 2 * 1024)[(case_id - 25) % 3]
+            with self.subTest(case=case_id):
+                tasks = read_traffic(path.read_bytes())
+                reads = [task for task in tasks.values() if task.operation == "MEM_LOAD"]
+                self.assertEqual(Counter(task.source for task in reads), dict.fromkeys(range(256), 8))
+                self.assertEqual(len({(task.source, task.destination) for task in reads}), len(reads))
+                self.assertEqual({task.data_size for task in reads}, {size})
+                self.assertTrue(all(256 <= task.destination < 512 for task in reads))
 
 
 class TestNs3UbBenchmarks(unittest.TestCase):
@@ -135,8 +168,7 @@ class TestNs3UbBenchmarks(unittest.TestCase):
                     self.assertAlmostEqual(longer_links["makespan_ns"] - no_forward_delay["makespan_ns"], 8 * 10)
 
     def test_catalog_links_and_shared_case_import(self):
-        catalog = CASES / "集合通信"
-        entries = sorted(catalog.glob("**/[0-9][0-9]_*/traffic.csv"))
+        entries = sorted(LINGQU.glob("**/[0-9][0-9]_*/traffic.csv"))
         self.assertEqual(sorted(int(path.parent.name.split("_")[0]) for path in entries), list(range(1, 31)))
         allowed_topologies = {SHARED_800G.resolve(), SHARED_400G.resolve()}
         for traffic in entries:

@@ -28,7 +28,7 @@ Runner 在 `sims/ns-3-ub/build*/scratch/` 查找 `ub-ubsim-host`，也接受 `UB
 
 ## 生成与导入赛题流量
 
-[案例索引](cases/集合通信/README.md) 按编号列出了 30 个可复现的合成流量案例。每个案例持有生成的 `traffic.csv`、`transport_channel.csv` 和流量 SHA256，默认链接 [512 节点 800G 拓扑](cases/topoexample/lingqu_512_800g/README.md) 的公共配置。[拓扑示例](cases/topoexample/README.md) 同时保留 400G 方案和原有小规模模板。功能验证使用独立的 [smoke 流量](smoke/README.md)。
+[案例说明](cases/集合通信/README.md) 描述了 30 个可复现的合成流量案例。每个案例持有生成的 `traffic.csv`、`transport_channel.csv` 和流量 SHA256，默认链接 [512 节点 800G 拓扑](cases/topoexample/lingqu_512_800g/README.md) 的公共配置。[拓扑示例](cases/topoexample/README.md) 同时保留 400G 方案和原有小规模模板。功能验证使用独立的 [smoke 流量](smoke/README.md)。
 
 生成脚本可复现仓库内的流量。已有生成数据可直接运行。运行 07–15 和 25–27 前请用上面的构建命令更新适配器，这些案例中有超过旧版单流上限的 URMA 写入。
 
