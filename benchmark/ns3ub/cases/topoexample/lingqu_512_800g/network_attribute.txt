@@ -19,6 +19,7 @@ global UB_RECORD_PKT_TRACE "false"
 global UB_PYTHON_SCRIPT_PATH "scratch/ns-3-ub-tools/trace_analysis/parse_trace.py"
 
 default ns3::UbSwitch::SwitchFabricRate "102400Gbps"
+default ns3::UbQueueManager::BufferSize "12582912"
 default ns3::UbApp::InitiatorProtocolDispatchDelay "+628ns"
 default ns3::UbTransportChannel::TargetExecutionDelay "+480ns"
 default ns3::UbMemoryManager::TargetExecutionDelay "+480ns"

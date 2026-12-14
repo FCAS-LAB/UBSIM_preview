@@ -26,19 +26,26 @@ Runner 在 `sims/ns-3-ub/build*/scratch/` 查找 `ub-ubsim-host`，也接受 `UB
 
 每次运行先保存输入快照，再把快照目录交给 NS-3-UB。普通 Runner 在创建网络节点之前关闭 `UseUbsimMemDev` 和 `UseUbSimUpperDev`。MEM_LOAD 和 MEM_STORE 通过 NS-3-UB 完成。旧样例沿用每请求 **66 ns** 的内置内存处理延迟，赛题配置采用下文的端侧参数。带 `--control-endpoint` 的入口和显式启用外部设备的旧联合仿真命令维持原模式。
 
-## 导入赛题流量
+## 生成与导入赛题流量
 
-[案例索引](cases/集合通信/README.md) 按编号列出了 30 个流量案例。每个案例持有自己的 `traffic.csv` 和 `transport_channel.csv`，默认链接 [512 节点 800G 拓扑](cases/topoexample/lingqu_512_800g/README.md) 的公共配置。[拓扑示例](cases/topoexample/README.md) 同时保留 400G 方案和原有小规模模板。功能验证使用独立的 [smoke 流量](smoke/README.md)。
+[案例索引](cases/集合通信/README.md) 按编号列出了 30 个可复现的合成流量案例。每个案例持有生成的 `traffic.csv`、`transport_channel.csv` 和流量 SHA256，默认链接 [512 节点 800G 拓扑](cases/topoexample/lingqu_512_800g/README.md) 的公共配置。[拓扑示例](cases/topoexample/README.md) 同时保留 400G 方案和原有小规模模板。功能验证使用独立的 [smoke 流量](smoke/README.md)。
 
-正式赛题 CSV 到位后，按编号原样导入。例如给 16 号案例导入数据：
+生成脚本可复现仓库内的流量。已有生成数据可直接运行。运行 07–15 和 25–27 前请用上面的构建命令更新适配器，这些案例中有超过旧版单流上限的 URMA 写入。
 
 ```bash
-case_dir='benchmark/ns3ub/cases/集合通信/all2allv/token_routing/16_bs256_ep128'
-python3 scripts/prepare_ns3ub_case.py "$case_dir" --traffic /path/to/original/traffic.csv
-python3 scripts/run_ns3ub.py "$case_dir"
+python3 scripts/generate_lingqu_traffic.py
+python3 scripts/run_ns3ub.py 'benchmark/ns3ub/cases/集合通信/p2p/03_1mb'
 ```
 
-导入器逐字节复制流量并记录 `traffic.sha256`，按 URMA 节点对和优先级配置双向 TP。Runner 校验流量 SHA256 并将它写入结果。若已存在正式流量，导入器会拒绝用另一份文件覆盖。正式输入决定 EP 映射、随机分布、数据量和 DSA 请求内容，空表头案例等待导入。
+正式赛题 CSV 到位后，用同一公共拓扑，在独立案例目录原样导入。
+
+```bash
+python3 scripts/prepare_ns3ub_case.py /path/to/official-case \
+    --topology benchmark/ns3ub/cases/topoexample/lingqu_512_800g \
+    --traffic /path/to/original/traffic.csv
+```
+
+导入器逐字节复制流量并记录 `traffic.sha256`，按 URMA 节点对和优先级配置双向 TP。Runner 校验流量 SHA256 并将它写入结果。案例中已有流量时，导入器拒绝用另一份文件覆盖。正式输入决定 EP 映射、随机分布、数据量和 DSA 请求内容。
 
 要为某个案例选择 400G 拓扑，可在导入命令中加 `--topology benchmark/ns3ub/cases/topoexample/lingqu_512_400g`。此选项仅改变该案例的公共配置链接。若 MEM 优先级与共用配置不同，导入器为该案例保存一份包含对应优先级的网络属性。运行快照保存每个输入文件的内容，方便复现。
 
@@ -57,6 +64,7 @@ python3 scripts/run_ns3ub.py "$case_dir"
 - **端侧时延**。`UbApp::InitiatorProtocolDispatchDelay=628ns` 把任务接纳和协议提交分开。`UbTransportChannel::TargetExecutionDelay=480ns` 延后旧版 URMA 数据确认的发送，多个确认的处理时延可重叠。锁定版本把传输确认和目标执行耦合在一起，这里用确认门控近似目标执行阶段。原生 MEM 通过 `UbMemoryManager::TargetExecutionDelay=480ns` 在目标端请求处理处生效，替换赛题配置中的旧默认值 66 ns。源端确认后再经过 `UbApp::InitiatorProtocolCompletionVisibilityDelay=280ns` 才完成任务并释放依赖。
 - **端侧聚合**。候选模板暂按连续的 32 张卡或 16 张卡组成一个物理聚合边界。每组在 `node.csv` 中占一行 ID 范围，每张逻辑卡占用其中一条独立仿真接入链路。组的真实链路速率之和为 12.8 Tbps。该分组是工程假设，官方的物理聚合单元、卡到端口映射和是否需要共享端侧调度均待确认。512 卡模型里，每个 `DEVICE` 当前只拥有 400 Gbps 或 800 Gbps 的一条链路。
 - **VL 和 Priority**。`UB_VL_NUM=8` 用于 switch VOQ、流控和报头的 VL 数量。`UB_PRIORITY_NUM=8` 单独配置协议优先级范围。URMA 的 TP Priority 直接写入报文的 VL，并作为交换机队列索引。当前映射为 0–7 一一对应，多个 Priority 到同一 VL 的映射尚未实现。MEM 请求和响应使用 `UbApiLdstThread::QueuePriority` 和 `UbApiLdst::QueuePriority`。导入器对单一 MEM 优先级配置相同队列，混合 MEM 优先级需要扩展。
+- **入口缓冲**。共用拓扑采用上游示例的 `UbQueueManager::BufferSize=12582912`，即每入口端口和 VL 的缓冲限制为 12 MiB。使用类默认的 2 MiB 时，30 号混合案例中的一部分 URMA 流未完成。缓冲属于基线配置选择，赛题固定的链路带宽、转发容量和各段时延照原值配置。
 
 ## 可配置项和待确认规则
 

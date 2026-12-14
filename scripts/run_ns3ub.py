@@ -32,6 +32,7 @@ FLOW_COLUMNS = (
     "task_id", "source", "destination", "data_size", "start_time", "completion_time",
     "flow_completion_time", "priority",
 )
+MAX_URMA_TRANSFER_BYTES = (1 << 24) * 4096  # TP packet sequence space × native MTU.
 
 
 @dataclass(frozen=True)
@@ -71,13 +72,17 @@ def read_traffic(data: bytes) -> dict[int, TrafficTask]:
                 priority = int(fields[5])
                 phase = int(fields[7])
                 dependencies = {int(value) for value in fields[8].split()}
-                numbers = (task_id, source, destination, size, priority, phase, *dependencies)
+                numbers = (task_id, source, destination, priority, phase, *dependencies)
                 if min(numbers) < 0 or max(numbers) > 2**31 - 1:
                     raise ValueError("integer fields must be within the native signed 32-bit range")
                 if operation not in {"URMA_WRITE", "MEM_LOAD", "MEM_STORE"}:
                     raise ValueError(f"unsupported operation {operation!r}")
-                if size == 0:
+                if size <= 0:
                     raise ValueError("dataSize(Byte) must be positive")
+                if operation == "URMA_WRITE" and size > MAX_URMA_TRANSFER_BYTES:
+                    raise ValueError("URMA_WRITE exceeds the 24-bit TP packet sequence space")
+                if operation != "URMA_WRITE" and (size > 2**31 - 1 or task_id > 2**16 - 1):
+                    raise ValueError("MEM task size or task ID exceeds the supported range")
                 if task_id in tasks:
                     raise ValueError(f"duplicate task ID {task_id}")
             except ValueError as error:

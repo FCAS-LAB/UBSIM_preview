@@ -341,9 +341,18 @@ index eb46a61..36e4eb4 100644
  } // namespace ns3
  
 diff --git a/src/unified-bus/model/protocol/ub-function.cc b/src/unified-bus/model/protocol/ub-function.cc
-index 8cd2e90..fbb7103 100644
+index 8cd2e90..6712c09 100644
 --- a/src/unified-bus/model/protocol/ub-function.cc
 +++ b/src/unified-bus/model/protocol/ub-function.cc
+@@ -165,7 +165,7 @@ bool UbFunction::jettyBindTp(uint32_t src, uint32_t dest, uint32_t jettyNum,
+     return true;
+ }
+ 
+-Ptr<UbWqe> UbFunction::CreateWqe(uint32_t src, uint32_t dest, uint32_t size, uint32_t wqeId)
++Ptr<UbWqe> UbFunction::CreateWqe(uint32_t src, uint32_t dest, uint64_t size, uint32_t wqeId)
+ {
+     NS_LOG_DEBUG(this);
+     // 创建新的 WQE
 @@ -204,12 +204,12 @@ void UbFunction::PushWqeToJetty(Ptr<UbWqe> wqe, uint32_t jettyNum)
      }
  }
@@ -368,9 +377,18 @@ index 8cd2e90..fbb7103 100644
 \ No newline at end of file
 +} // namespace ns3
 diff --git a/src/unified-bus/model/protocol/ub-function.h b/src/unified-bus/model/protocol/ub-function.h
-index f5ea132..96de76c 100644
+index f5ea132..000cc84 100644
 --- a/src/unified-bus/model/protocol/ub-function.h
 +++ b/src/unified-bus/model/protocol/ub-function.h
+@@ -59,7 +59,7 @@ namespace ns3 {
+          * @brief Assemble wqe
+          * @param Client传入URMA任务
+          */
+-        Ptr<UbWqe> CreateWqe(uint32_t src, uint32_t dest, uint32_t size, uint32_t wqeId);
++        Ptr<UbWqe> CreateWqe(uint32_t src, uint32_t dest, uint64_t size, uint32_t wqeId);
+ 
+         /**
+          * @brief Assemble wqe and push back in Jetty
 @@ -71,8 +71,8 @@ namespace ns3 {
           * @brief push mem load or store task
           * @param Client传入内存语义任务
@@ -521,7 +539,7 @@ index 52b2088..4b14083 100644
      std::map<uint32_t, Ptr<UbTransportChannel>> m_numToTp{};   // 协议规定TPH中的TP number，在生成TP时，赋值为m_transports_count
      uint32_t m_transportsCount{0}; // increment only，用于标识tpn
 diff --git a/src/unified-bus/model/ub-datatype.h b/src/unified-bus/model/ub-datatype.h
-index b9ae02f..141810f 100644
+index b9ae02f..dbbf4fb 100644
 --- a/src/unified-bus/model/ub-datatype.h
 +++ b/src/unified-bus/model/ub-datatype.h
 @@ -6,6 +6,7 @@
@@ -532,7 +550,17 @@ index b9ae02f..141810f 100644
  
  #include <bitset>
  #include <cstdint>
-@@ -217,6 +218,16 @@ public:
+@@ -33,6 +34,9 @@ const uint32_t UB_JETTY_TASSN_OOO_THRESHOLD = 2048; // Jetty分段乱序阈值
+ const uint32_t UB_WQE_TA_SEGMENT_BYTE = 64 * 1024;  // TA层分段大小 (64KB)
+ const uint32_t UB_MTU_BYTE = 4 * 1024;              // 最大传输单元（TP层）
+ 
++// The wire TP packet sequence number has 24 bits.
++const uint64_t UB_MAX_URMA_TRANSFER_BYTES = (uint64_t{1} << 24) * UB_MTU_BYTE;
++
+ // Credit相关常量
+ const uint8_t UB_CREDIT_MAX_VALUE = 63;             // CREDIT最大值
+ 
+@@ -217,6 +221,16 @@ public:
          return m_size;
      }
  
@@ -549,7 +577,7 @@ index b9ae02f..141810f 100644
      UbPriority GetPriority() const
      {
          return m_priority;
-@@ -251,6 +262,17 @@ public:
+@@ -251,6 +265,17 @@ public:
          m_psnCnt = (m_size + m_packetSize - 1) / m_packetSize;
      }
  
@@ -567,7 +595,7 @@ index b9ae02f..141810f 100644
      void SetPriority(UbPriority priority)
      {
          m_priority = priority;
-@@ -262,6 +284,26 @@ public:
+@@ -262,6 +287,26 @@ public:
          return m_bytesLeft;
      }
  
@@ -594,7 +622,7 @@ index b9ae02f..141810f 100644
      // ========== 业务逻辑方法 ==========
      // 判断MEM是否已经发送完成（即剩余字节为0）
      bool IsSentCompleted() const
-@@ -319,6 +361,12 @@ public:
+@@ -319,6 +364,12 @@ public:
          return actualSent;
      }
  
@@ -607,7 +635,7 @@ index b9ae02f..141810f 100644
  private:
      // ========== 全局信息 ==========
      uint32_t m_memTaskId;           // MemTask标识符（Node范围内唯一）。仅用于数据收集。
-@@ -327,12 +375,15 @@ private:
+@@ -327,12 +378,15 @@ private:
      uint32_t m_dest;                // 目的节点标识符
      UbMemOperationType m_type = UbMemOperationType::STORE; // 操作类型
      uint32_t m_size = 0;                                     // MemTask数据大小 (字节)
@@ -623,19 +651,138 @@ index b9ae02f..141810f 100644
  };
  
  // ============================================================================
-@@ -1123,4 +1174,3 @@ constexpr bool ROUTING_SHORTEST = true;   // 1: shortest paths
+@@ -378,7 +432,7 @@ public:
+           uint32_t win,
+           uint32_t baseRtt,
+           TaOpcode type,
+-          uint32_t size,
++          uint64_t size,
+           UbPriority priority)
+         : m_src(src),
+           m_dest(dest),
+@@ -433,7 +487,7 @@ public:
+         return m_type;
+     }
+ 
+-    uint32_t GetSize() const
++    uint64_t GetSize() const
+     {
+         return m_size;
+     }
+@@ -468,7 +522,7 @@ public:
+         m_type = type;
+     }
+ 
+-    void SetSize(uint32_t size)
++    void SetSize(uint64_t size)
+     {
+         m_size = size;
+         m_bytesLeft = size;
+@@ -585,7 +639,7 @@ public:
+      */
+     uint32_t PeekNextSegmentSize() const
+     {
+-        return std::min(UB_WQE_TA_SEGMENT_BYTE, m_bytesLeft);
++        return std::min<uint64_t>(UB_WQE_TA_SEGMENT_BYTE, m_bytesLeft);
+     }
+ 
+     /**
+@@ -614,7 +668,7 @@ public:
+      */
+     uint64_t UpdateSentBytes(uint32_t sentBytes)
+     {
+-        uint64_t actualSent = std::min(sentBytes, m_bytesLeft);
++        uint64_t actualSent = std::min<uint64_t>(sentBytes, m_bytesLeft);
+         m_bytesLeft -= actualSent;
+         return actualSent;
+     }
+@@ -630,7 +684,7 @@ private:
+     uint8_t m_sport;    // 源端口号
+     uint8_t m_dport;    //< 目的端口号
+     TaOpcode m_type = TaOpcode::TA_OPCODE_WRITE;           // 操作类型 (READ/WRITE)
+-    uint32_t m_size = 0;                         // WQE数据大小 (字节)
++    uint64_t m_size = 0;                         // WQE数据大小 (字节)
+     UbPriority m_priority = UB_PRIORITY_DEFAULT; // WQE优先级 (0-15, 0最高)
+ 
+     // ========== 网络层信息 ==========
+@@ -646,7 +700,7 @@ private:
+     OrderType m_order = OrderType::ORDER_NO;
+ 
+     // ========== TA层动态信息 (追踪WQE segment的完成) ==========
+-    uint32_t m_bytesLeft = 0; // 剩余的字节数
++    uint64_t m_bytesLeft = 0; // 剩余的字节数
+ };
+ 
+ /**
+@@ -731,7 +785,7 @@ public:
+         return m_taskId;
+     }
+ 
+-    uint32_t GetWqeSize() const
++    uint64_t GetWqeSize() const
+     {
+         return m_wqeSize;
+     }
+@@ -779,7 +833,7 @@ public:
+         m_taskId = taskId;
+     }
+ 
+-    void SetWqeSize(uint32_t size)
++    void SetWqeSize(uint64_t size)
+     {
+         m_wqeSize = size;
+     }
+@@ -816,7 +870,7 @@ public:
+         return m_taMsn;
+     }
+ 
+-    uint16_t GetTaSsn() const
++    uint32_t GetTaSsn() const
+     {
+         return m_taSsn;
+     }
+@@ -831,7 +885,7 @@ public:
+         m_taMsn = msn;
+     }
+ 
+-    void SetTaSsn(const uint16_t ssn)
++    void SetTaSsn(const uint32_t ssn)
+     {
+         m_taSsn = ssn;
+     }
+@@ -960,7 +1014,7 @@ private:
+     uint32_t m_size{0};                             // 分段数据大小 (字节)
+     UbPriority m_priority{UB_PRIORITY_DEFAULT};     // 分段优先级
+     uint32_t m_taskId{0};                           // 流的任务ID
+-    uint32_t m_wqeSize{0};                          // 所属WQE的size
++    uint64_t m_wqeSize{0};                          // 所属WQE的size
+     OrderType m_orderType{OrderType::ORDER_NO};     // 所属WQE的order类型
+ 
+     // ========== 网络层信息 ==========
+@@ -970,7 +1024,7 @@ private:
+     // ========== TA层信息 ==========
+     uint32_t m_jettyNum;                // 来源Jetty标号，报文头中需要携带
+     uint16_t m_taMsn{0};                // 所属WQE的TA层消息序号
+-    uint16_t m_taSsn{0};                // 本分段的TA层分段序号
++    uint32_t m_taSsn{0};                // 本分段的TA层分段序号
+ 
+     // ========== TP层静态信息 (调度时设置，之后不变) ==========
+     uint32_t m_tpMsn{0};    // TP层消息序号
+@@ -1123,4 +1177,3 @@ constexpr bool ROUTING_SHORTEST = true;   // 1: shortest paths
  } // namespace ns3
  
  #endif /* UB_DATATYPE_H */
 -
 diff --git a/src/unified-bus/model/ub-network-address.h b/src/unified-bus/model/ub-network-address.h
-index 1ed5159..dbddbef 100644
+index 1ed5159..f260ef6 100644
 --- a/src/unified-bus/model/ub-network-address.h
 +++ b/src/unified-bus/model/ub-network-address.h
-@@ -19,6 +19,7 @@ struct TrafficRecord
+@@ -18,7 +18,8 @@ struct TrafficRecord
+     int taskId;
      int sourceNode;
      int destNode;
-     int dataSize;
+-    int dataSize;
++    uint64_t dataSize;
 +    uint64_t address;
      string opType;
      int priority;
@@ -1575,20 +1722,21 @@ index f722cdc3..13380157 100644
      VirtualOutputQueue_t m_voq; // virtualOutputQueue[outport][priority][inport] for DOD
      Ptr<UbRoutingProcess> m_routingProcess;   // Router Model
 diff --git a/src/unified-bus/model/ub-utils.cc b/src/unified-bus/model/ub-utils.cc
-index 9c4f96ec..b9dba09d 100644
+index 9c4f96e..953b81c 100644
 --- a/src/unified-bus/model/ub-utils.cc
 +++ b/src/unified-bus/model/ub-utils.cc
-@@ -1,6 +1,9 @@
+@@ -1,6 +1,10 @@
  // SPDX-License-Identifier: GPL-2.0-only
  #include "ub-utils.h"
  
 +#include <algorithm>
 +#include <filesystem>
++#include <limits>
 +
  namespace utils {
      
  void UbUtils::PrintTimestamp(const std::string &message)
-@@ -17,30 +20,41 @@ void UbUtils::PrintTimestamp(const std::string &message)
+@@ -17,30 +21,41 @@ void UbUtils::PrintTimestamp(const std::string &message)
      NS_LOG_UNCOND("[" << std::put_time(&localTime, "%H:%M:%S") << "] " << message);
  }
  
@@ -1650,7 +1798,7 @@ index 9c4f96ec..b9dba09d 100644
  }
  
  void UbUtils::Destroy()
-@@ -56,17 +70,11 @@ void UbUtils::Destroy()
+@@ -56,17 +71,11 @@ void UbUtils::Destroy()
  
  void UbUtils::CreateTraceDir()
  {
@@ -1673,7 +1821,7 @@ index 9c4f96ec..b9dba09d 100644
  }
  
  inline void UbUtils::PrintTraceInfo(string fileName, string info)
-@@ -350,6 +358,9 @@ void UbUtils::CreateTopo(const string &filename)
+@@ -350,6 +359,9 @@ void UbUtils::CreateTopo(const string &filename)
      getline(file, line);
      // node1,port1,node2,port2,bandwidth,delay 0,0,2,0,400Gbps,10ns
      while (getline(file, line)) {
@@ -1683,7 +1831,7 @@ index 9c4f96ec..b9dba09d 100644
          vector<string> row;
          stringstream ss(line);
          // 跳过空行、#开头行、纯空格行
-@@ -428,6 +439,9 @@ void UbUtils::CreateNode(const string &filename)
+@@ -428,6 +440,9 @@ void UbUtils::CreateNode(const string &filename)
      // 跳过标题行
      getline(file, line);
      while (getline(file, line)) {
@@ -1693,7 +1841,7 @@ index 9c4f96ec..b9dba09d 100644
          // 跳过空行、#开头行、纯空格行
          if (line.empty() || line[0] == '#' || line.find_first_not_of(" \t") == string::npos) {
              continue;
-@@ -454,6 +468,12 @@ void UbUtils::CreateNode(const string &filename)
+@@ -454,6 +469,12 @@ void UbUtils::CreateNode(const string &filename)
      }
      file.close();
      // 创建节点
@@ -1706,7 +1854,7 @@ index 9c4f96ec..b9dba09d 100644
      for (auto it: nodeEle_map) {
          string nodeIdStr = it.second.nodeIdStr;
          string nodeTypeStr = it.second.nodeTypeStr;
-@@ -467,6 +487,10 @@ void UbUtils::CreateNode(const string &filename)
+@@ -467,6 +488,10 @@ void UbUtils::CreateNode(const string &filename)
              Ptr<UbController> ubCtrl = CreateObject<UbController>();
              node->AggregateObject(ubCtrl);
              ubCtrl->CreateUbFunction();
@@ -1717,7 +1865,7 @@ index 9c4f96ec..b9dba09d 100644
              sw->SetNodeType(UB_DEVICE);
          } else if (nodeTypeStr == "SWITCH") {
              sw->SetNodeType(UB_SWITCH);
-@@ -478,12 +502,12 @@ void UbUtils::CreateNode(const string &filename)
+@@ -478,12 +503,12 @@ void UbUtils::CreateNode(const string &filename)
              port->SetAddress(Mac48Address::Allocate());
              node->AddDevice(port);
          }
@@ -1732,7 +1880,7 @@ index 9c4f96ec..b9dba09d 100644
          }
      }
  }
-@@ -609,6 +633,9 @@ void UbUtils::ParseLine(const std::string &line, Connection &conn)
+@@ -609,6 +634,9 @@ void UbUtils::ParseLine(const std::string &line, Connection &conn)
  
  TpConnectionManager UbUtils::CreateTp(const string &filename)
  {
@@ -1742,7 +1890,7 @@ index 9c4f96ec..b9dba09d 100644
      std::unordered_map<uint32_t, std::vector<uint32_t>> NodeTpns;
      // key1:node1 key2:node2 value:Connection
      TpConnectionManager retTpConnectionManager;
-@@ -629,6 +656,8 @@ TpConnectionManager UbUtils::CreateTp(const string &filename)
+@@ -629,6 +657,8 @@ TpConnectionManager UbUtils::CreateTp(const string &filename)
          }
          Connection conn;
          ParseLine(line, conn);
@@ -1751,17 +1899,29 @@ index 9c4f96ec..b9dba09d 100644
          Ptr<Node> sN = NodeList::GetNode(conn.node1);
          Ptr<Node> rN = NodeList::GetNode(conn.node2);
  
-@@ -670,6 +699,9 @@ void UbUtils::SetRecord(int fieldCount, string field, TrafficRecord &record)
-         case FIELDCOUNT::DATASIZE:
-             record.dataSize = stoi(field);
+@@ -667,8 +697,19 @@ void UbUtils::SetRecord(int fieldCount, string field, TrafficRecord &record)
+         case FIELDCOUNT::DESTNODE:
+             record.destNode = stoi(field);
              break;
+-        case FIELDCOUNT::DATASIZE:
+-            record.dataSize = stoi(field);
++        case FIELDCOUNT::DATASIZE: {
++            size_t parsed = 0;
++            if (field.empty() || field.front() == '-') {
++                throw std::invalid_argument("dataSize(Byte) must be positive");
++            }
++            record.dataSize = std::stoull(field, &parsed);
++            if (parsed != field.size() || record.dataSize == 0) {
++                throw std::invalid_argument("dataSize(Byte) must be a positive decimal integer");
++            }
++            break;
++        }
 +        case FIELDCOUNT::ADDRESS:
 +            record.address = field.empty() ? 0 : std::stoull(field, nullptr, 16);
-+            break;
+             break;
          case FIELDCOUNT::OPTYPE:
              record.opType = field;
-             break;
-@@ -704,21 +736,25 @@ vector<TrafficRecord> UbUtils::ReadTrafficCSV(const string &filename)
+@@ -704,21 +745,33 @@ vector<TrafficRecord> UbUtils::ReadTrafficCSV(const string &filename)
          return records;
      }
      string line;
@@ -1790,6 +1950,14 @@ index 9c4f96ec..b9dba09d 100644
 +                ++fieldCount;
 +            }
 +            SetRecord(fieldCount++, field, record);
++        }
++        if (record.opType == "URMA_WRITE" && record.dataSize > UB_MAX_URMA_TRANSFER_BYTES) {
++            throw std::out_of_range("URMA_WRITE exceeds the 24-bit TP packet sequence space");
++        }
++        if ((record.opType == "MEM_LOAD" || record.opType == "MEM_STORE") &&
++            (record.dataSize > std::numeric_limits<int32_t>::max() ||
++             record.taskId < 0 || record.taskId > std::numeric_limits<uint16_t>::max())) {
++            throw std::out_of_range("MEM task size or task ID exceeds the supported range");
          }
          UbTrafficGen::Get()->SetPhaseDepend(record.phaseId, record.taskId);
          records.push_back(record);
@@ -1841,7 +2009,7 @@ index 959c36e1..2bece230 100644
      TracedCallback<uint32_t, uint32_t> m_traceMemTaskCompletesNotify;
      TracedCallback<uint32_t, uint32_t, uint32_t> m_traceWqeTaskStartsNotify;
 diff --git a/src/unified-bus/model/protocol/ub-transport.cc b/src/unified-bus/model/protocol/ub-transport.cc
-index 4a6e96dc..fb38bf3d 100644
+index 4a6e96d..e3b8d6d 100644
 --- a/src/unified-bus/model/protocol/ub-transport.cc
 +++ b/src/unified-bus/model/protocol/ub-transport.cc
 @@ -23,6 +23,11 @@ TypeId UbTransportChannel::GetTypeId(void)
@@ -1856,7 +2024,17 @@ index 4a6e96dc..fb38bf3d 100644
          .AddAttribute("EnableRetrans",
                        "Enable transport-layer retransmission.",
                        BooleanValue(false),
-@@ -511,17 +516,7 @@ void UbTransportChannel::RecvDataPacket(Ptr<Packet> p)
+@@ -267,7 +272,8 @@ Ptr<Packet> UbTransportChannel::GenDataPacket(Ptr<UbWqeSegment> wqeSegment, uint
+     // add TaHeader
+     UbTransactionHeader TaHeader;
+     TaHeader.SetTaOpcode(wqeSegment->GetType());
+-    TaHeader.SetIniTaSsn(wqeSegment->GetTaSsn());
++    // The wire field wraps independently of the local SSN used for WQE completion.
++    TaHeader.SetIniTaSsn(static_cast<uint16_t>(wqeSegment->GetTaSsn()));
+     TaHeader.SetOrder(wqeSegment->GetOrderType());
+     TaHeader.SetIniRcType(0x01);
+     TaHeader.SetIniRcId(0xFFFFF);
+@@ -511,17 +517,7 @@ void UbTransportChannel::RecvDataPacket(Ptr<Packet> p)
          ackp->AddHeader(NetworkHeader);
          UbDataLink::GenPacketHeader(ackp, false, true, pktHeader.GetCreditTargetVL(), pktHeader.GetPacketVL(),
              0, 1, UbDatalinkHeaderConfig::PACKET_IPV4);
@@ -1875,7 +2053,7 @@ index 4a6e96dc..fb38bf3d 100644
          return;
      }
      uint32_t psnStart = 0;
-@@ -577,17 +572,24 @@ void UbTransportChannel::RecvDataPacket(Ptr<Packet> p)
+@@ -577,17 +573,24 @@ void UbTransportChannel::RecvDataPacket(Ptr<Packet> p)
      ackp->AddHeader(NetworkHeader);
      UbDataLink::GenPacketHeader(ackp, false, true, pktHeader.GetCreditTargetVL(), pktHeader.GetPacketVL(),
          0, 1, UbDatalinkHeaderConfig::PACKET_IPV4);
@@ -1925,3 +2103,59 @@ index 400e8d6c..5d4c8234 100644
      void DoDispose() override;
  
      TracedCallback<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t> m_traceFirstPacketSendsNotify;
+diff --git a/src/unified-bus/model/ub-tag.h b/src/unified-bus/model/ub-tag.h
+index 0803565..57baf76 100644
+--- a/src/unified-bus/model/ub-tag.h
++++ b/src/unified-bus/model/ub-tag.h
+@@ -197,7 +197,7 @@ public:
+     /**
+      * @brief Constructor
+      */
+-    UbFlowTag(uint32_t flowId, uint32_t size)
++    UbFlowTag(uint32_t flowId, uint64_t size)
+         : Tag(),
+           m_flowId(flowId),
+           m_flowSize(size)
+@@ -226,7 +226,7 @@ public:
+      */
+     uint32_t GetSerializedSize() const override
+     {
+-        return 8;
++        return sizeof(m_flowId) + sizeof(m_flowSize);
+     }
+ 
+     /**
+@@ -239,7 +239,7 @@ public:
+     void Serialize(TagBuffer i) const override
+     {
+         i.WriteU32(m_flowId);
+-        i.WriteU32(m_flowSize);
++        i.WriteU64(m_flowSize);
+     }
+ 
+     /**
+@@ -252,7 +252,7 @@ public:
+     void Deserialize(TagBuffer i) override
+     {
+         m_flowId = (uint32_t)i.ReadU32();
+-        m_flowSize = (uint32_t)i.ReadU32();
++        m_flowSize = i.ReadU64();
+     }
+ 
+     /**
+@@ -269,12 +269,12 @@ public:
+     void SetFlowId(uint32_t flowId) { m_flowId = flowId; }
+     uint32_t GetFlowId() { return m_flowId; }
+ 
+-    void SetFlowSize(uint32_t size) { m_flowSize = size; }
+-    uint32_t GetFlowSize() { return m_flowSize; }
++    void SetFlowSize(uint64_t size) { m_flowSize = size; }
++    uint64_t GetFlowSize() { return m_flowSize; }
+ 
+ private:
+     uint32_t m_flowId{0};
+-    uint32_t m_flowSize{0};
++    uint64_t m_flowSize{0};
+ };
+ 
+ }

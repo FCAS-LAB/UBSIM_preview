@@ -22,6 +22,7 @@ VL_COUNT = 8
 TOPOLOGY_FILES = ("node.csv", "topology.csv", "routing_table.csv")
 ATTRIBUTES = "network_attribute.txt"
 COMPETITION_TIMING = """default ns3::UbSwitch::SwitchFabricRate "102400Gbps"
+default ns3::UbQueueManager::BufferSize "12582912"
 default ns3::UbApp::InitiatorProtocolDispatchDelay "+628ns"
 default ns3::UbTransportChannel::TargetExecutionDelay "+480ns"
 default ns3::UbMemoryManager::TargetExecutionDelay "+480ns"

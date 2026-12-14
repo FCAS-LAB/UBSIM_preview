@@ -12,7 +12,7 @@ import sys
 import tempfile
 import unittest
 
-from scripts.run_ns3ub import ROOT, find_binary
+from scripts.run_ns3ub import MAX_URMA_TRANSFER_BYTES, ROOT, find_binary, read_traffic
 
 SMOKE = ROOT / "benchmark/ns3ub/smoke"
 RUNNER = ROOT / "scripts/run_ns3ub.py"
@@ -24,6 +24,18 @@ CROSS_LEAF_TRAFFIC = (
     "taskId,sourceNode,destNode,dataSize(Byte),opType,priority,delay,phaseId,dependOnPhases\n"
     "0,0,511,64,URMA_WRITE,7,10ns,0,\n"
 )
+
+
+class TestTrafficInput(unittest.TestCase):
+    def test_large_urma_transfer_preserves_byte_count(self):
+        size = 4 * 1024**3 + 4096
+        payload = CROSS_LEAF_TRAFFIC.replace(",64,URMA_WRITE,", f",{size},URMA_WRITE,").encode()
+        self.assertEqual(read_traffic(payload)[0].data_size, size)
+        too_large = payload.replace(str(size).encode(), str(MAX_URMA_TRANSFER_BYTES + 1).encode())
+        with self.assertRaisesRegex(ValueError, "24-bit TP packet sequence"):
+            read_traffic(too_large)
+        with self.assertRaisesRegex(ValueError, "MEM task size"):
+            read_traffic(payload.replace(b"URMA_WRITE", b"MEM_LOAD"))
 
 
 class TestNs3UbBenchmarks(unittest.TestCase):
@@ -124,12 +136,16 @@ class TestNs3UbBenchmarks(unittest.TestCase):
 
     def test_catalog_links_and_shared_case_import(self):
         catalog = CASES / "集合通信"
-        entries = sorted(catalog.rglob("traffic.csv"))
+        entries = sorted(catalog.glob("**/[0-9][0-9]_*/traffic.csv"))
         self.assertEqual(sorted(int(path.parent.name.split("_")[0]) for path in entries), list(range(1, 31)))
         allowed_topologies = {SHARED_800G.resolve(), SHARED_400G.resolve()}
         for traffic in entries:
             selected = (traffic.parent / "topology.csv").resolve().parent
             self.assertIn(selected, allowed_topologies)
+            payload = traffic.read_bytes()
+            self.assertGreater(payload.count(b"\n"), 1)
+            digest = (traffic.parent / "traffic.sha256").read_text().split()[0]
+            self.assertEqual(hashlib.sha256(payload).hexdigest(), digest)
             for name in ("node.csv", "routing_table.csv"):
                 self.assertTrue((traffic.parent / name).samefile(selected / name))
             self.assertTrue((traffic.parent / "network_attribute.txt").is_file())
