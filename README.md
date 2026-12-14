@@ -7,7 +7,7 @@
 准备好 Git、Python 3.10 或更高版本、CMake、C++ 工具链、pkg-config、libzmq、fmt 和 spdlog 后，在终端执行以下命令，构建 NS-3-UB 并运行双节点点对点样例。
 
 ```bash
-git clone --branch codex/ns3ub-benchmark-baseline https://github.com/FCAS-LAB/UBSIM_preview.git
+git clone https://github.com/FCAS-LAB/UBSIM_preview.git
 cd UBSIM_preview
 git submodule update --init --recursive sims/ns-3-ub
 JOBS=8 bash sims/ns3ub_adapter/build.sh --host-only
