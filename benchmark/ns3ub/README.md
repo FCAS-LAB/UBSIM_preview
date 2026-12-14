@@ -75,5 +75,3 @@ python3 scripts/prepare_ns3ub_case.py /path/to/official-case \
 每次启动创建独立的 `runs/YYYYMMDD_HHMMSS_<后缀>/`。该目录包含 `stdout.log`、`stderr.log`、`summary.json` 和 `flow_results.csv`。子目录 `trace/` 保留 CSV/TXT 快照、皮秒级 `flow_events.csv`、原生 `runlog/` 及开启解析时的 `output/`。
 
 `flow_results.csv` 的时间列单位为 ns。开始时间取 `UbApp` 接纳任务的时刻，完成时间取发起端应用可见的完成时刻。FCT 等于两者之差，从 phase 依赖解除、流量配置中的启动延迟结束后开始计时。原生任务 Trace 的开始事件仍对应协议提交。Makespan 取最后一个流的绝对完成时间，同一时刻完成时选较小的任务 ID。任务未全部完成时，汇总 Makespan 为 `null`，已记录的逐流时间仍保留。
-
-验证命令与测试结果见 [验收记录](TESTING.md)。
