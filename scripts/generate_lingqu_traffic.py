@@ -4,13 +4,15 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+import csv
 from pathlib import Path
-import random
+import subprocess
+import sys
 import tempfile
 
 from prepare_ns3ub_case import import_shared, shared_topology, write_csv
 from run_ns3ub import ROOT, TRAFFIC_COLUMNS
+from traffic_maker_merged import generate_pair, generate_race0, generate_race1
 
 CASES = ROOT / "benchmark/ns3ub/cases"
 CATALOG = CASES / "集合通信"
@@ -18,85 +20,69 @@ DEFAULT_TOPOLOGY = CASES / "topoexample/lingqu_512_800g"
 CARD_COUNT = 512
 TOP_K = 8
 KV_FANOUT = 8
-KV_CLIENT_COUNT = CARD_COUNT // 2
 EP_COUNTS = (128, 256, 512)
 KIB = 1024
 MIB = KIB**2
-TOKEN_EXPERT_BYTES = 7 * KIB
+TOKEN_EXPERT_KIB = 7
 SEED = 0
 
 
-def paired_nodes():
-    nodes = list(range(CARD_COUNT))
-    random.Random(SEED).shuffle(nodes)
-    midpoint = CARD_COUNT // 2
-    return zip(nodes[:midpoint], nodes[midpoint:])
+def alltoall_peer_bytes(case_id: int) -> int:
+    return (1024, 128, 16)[case_id - 4] * MIB // (CARD_COUNT - 1)
 
 
-def sender_split(experts: int, batch: int, seed: int = SEED):
-    """Share one random top-k across each sender's tokens and partition its total bytes."""
-    rng = random.Random(seed)
-    nodes = range(experts)
-    sender_bytes = batch * TOKEN_EXPERT_BYTES * TOP_K
-    for source in nodes:
-        destinations = rng.sample(nodes, TOP_K)
-        cuts = [0, *sorted(rng.sample(range(1, sender_bytes), TOP_K - 1)), sender_bytes]
-        for destination, start, end in zip(destinations, cuts, cuts[1:]):
-            if source != destination:
-                yield source, destination, end - start
-
-
-def token_routing(experts: int, batch: int, seed: int = SEED):
-    """Sample experts independently for each token and aggregate bytes by endpoint pair."""
-    rng = random.Random(seed)
-    nodes = range(experts)
-    for source in nodes:
-        counts = Counter()
-        for _ in range(batch):
-            counts.update(rng.sample(nodes, TOP_K))
-        for destination, count in sorted(counts.items()):
-            if source != destination:
-                yield source, destination, count * TOKEN_EXPERT_BYTES
-
-
-def kv_reads(total_bytes: int):
-    rng = random.Random(SEED)
-    size = total_bytes // KV_FANOUT
-    for source in range(KV_CLIENT_COUNT):
-        for destination in rng.sample(range(KV_CLIENT_COUNT, CARD_COUNT), KV_FANOUT):
-            yield source, destination, size
+def upstream_alltoall(case_id: int, ub_tools: Path, output: Path) -> None:
+    # Upstream allocates one block for each rank, including the local rank.
+    size = alltoall_peer_bytes(case_id) * CARD_COUNT
+    upstream_output = output.parent / f"upstream-{case_id:02d}"
+    subprocess.run([
+        sys.executable, str(ub_tools), "traffic", "alltoall",
+        "--host-count", str(CARD_COUNT), "--data-size", f"{size}B",
+        "--algorithm", "pairwise", "--peers-per-phase", str(CARD_COUNT - 1),
+        "--group-layout", "contiguous", "--output-dir", str(upstream_output),
+    ], check=True)
+    with (upstream_output / "traffic.csv").open(newline="") as stream:
+        rows = csv.reader(stream)
+        upstream_columns = (TRAFFIC_COLUMNS[0], "sourceNodeId", "destNodeId", *TRAFFIC_COLUMNS[3:])
+        if tuple(next(rows, ())) not in (TRAFFIC_COLUMNS, upstream_columns):
+            raise ValueError("ub_tools.py emitted an unexpected traffic.csv header")
+        write_csv(output, TRAFFIC_COLUMNS, rows)
 
 
 def traffic_rows(case_id: int):
-    start = 0
     if case_id <= 3:
-        size = (512, 20, 1)[case_id - 1] * MIB
-        writes = ((source, destination, size) for source, destination in paired_nodes())
+        size_kib = (512, 20, 1)[case_id - 1] * KIB
+        yield from generate_pair(CARD_COUNT, size_kib, SEED)["rows"]
     elif case_id <= 6:
-        total_bytes = (1024, 128, 16)[case_id - 4] * MIB
-        # Divide the per-sender budget among the remote ranks with byte-exact equal flows.
-        size = total_bytes // (CARD_COUNT - 1)
-        writes = ((source, (source + offset) % CARD_COUNT, size)
-                  for offset in range(1, CARD_COUNT) for source in range(CARD_COUNT))
+        # Offline reproduction of ub_tools pairwise with all remote peers in phase 0.
+        size = alltoall_peer_bytes(case_id)
+        for offset in range(1, CARD_COUNT):
+            for source in range(CARD_COUNT):
+                task_id = (offset - 1) * CARD_COUNT + source
+                yield task_id, source, (source + offset) % CARD_COUNT, size, "URMA_WRITE", 7, "0ns", 0, ""
     elif case_id <= 15:
         batch_index, ep_index = divmod(case_id - 7, len(EP_COUNTS))
-        writes = sender_split(EP_COUNTS[ep_index], (64, 128, 256)[batch_index] * KIB)
+        batch = (64, 128, 256)[batch_index] * KIB
+        yield from generate_race1(CARD_COUNT, EP_COUNTS[ep_index], TOP_K, batch, TOKEN_EXPERT_KIB, SEED)["rows"]
     elif case_id <= 24:
         batch_index, ep_index = divmod(case_id - 16, len(EP_COUNTS))
-        writes = token_routing(EP_COUNTS[ep_index], (256, 128, 64)[batch_index])
+        batch = (256, 128, 64)[batch_index]
+        yield from generate_race0(CARD_COUNT, EP_COUNTS[ep_index], TOP_K, batch, TOKEN_EXPERT_KIB, SEED)["rows"]
     else:
         variant = (case_id - 25) % 3
-        kv_total_bytes = (1024 * MIB, 512 * MIB, 16 * KIB)[variant]
-        # MEM packets encode the task ID in a 16-bit wire field. Assign the read IDs first.
-        for task_id, (source, destination, read_size) in enumerate(kv_reads(kv_total_bytes)):
-            yield task_id, source, destination, read_size, "MEM_LOAD", 1, "0ns", 0, ""
-        start = KV_CLIENT_COUNT * KV_FANOUT
-        seed = variant + 1
-        writes = (sender_split(256, 64 * KIB, seed) if case_id <= 27
-                  else token_routing(256, 256, seed))
-
-    for task_id, (source, destination, size) in enumerate(writes, start):
-        yield task_id, source, destination, size, "URMA_WRITE", 7, "0ns", 0, ""
+        kv_kib = (1024**2, 512 * KIB, 16)[variant]
+        generate, batch = (generate_race1, 64 * KIB) if case_id <= 27 else (generate_race0, 256)
+        result = generate(CARD_COUNT, 256, TOP_K, batch, TOKEN_EXPERT_KIB, variant + 1,
+                          enable_pair_traffic=True, pair_datasize_kb=kv_kib, pair_dst_num=KV_FANOUT)
+        rows = result["rows"]
+        pair_count = result["pair_count"]
+        moe_count = len(rows) - pair_count
+        # KV is a read in the benchmark. Low IDs fit the MEM protocol's 16-bit task field.
+        for task_id, row in enumerate(rows[moe_count:]):
+            source, destination, size = row[1:4]
+            yield task_id, source, destination, size, "MEM_LOAD", 1, "0ns", 0, ""
+        for task_id, row in enumerate(rows[:moe_count], pair_count):
+            yield task_id, *row[1:]
 
 
 def main() -> None:
@@ -105,6 +91,8 @@ def main() -> None:
                         help="case tree to populate (defaults to the tracked case tree)")
     parser.add_argument("--case", action="append", type=int, choices=range(1, 31),
                         metavar="ID", help="generate this case ID, repeatable (default all)")
+    parser.add_argument("--ub-tools", type=Path, metavar="UB_TOOLS_PY",
+                        help="use this upstream ub_tools.py for All-to-All cases 04–06")
     args = parser.parse_args()
     catalog = {int(path.parent.name.split("_", 1)[0]): path.parent.relative_to(CATALOG)
                for path in CATALOG.glob("**/[0-9][0-9]_*/traffic.csv")}
@@ -117,9 +105,12 @@ def main() -> None:
             for case_id in sorted(set(args.case or catalog)):
                 case = args.output / catalog[case_id]
                 topology = shared_topology(case) or DEFAULT_TOPOLOGY
-                write_csv(traffic, TRAFFIC_COLUMNS, traffic_rows(case_id))
+                if 4 <= case_id <= 6 and args.ub_tools:
+                    upstream_alltoall(case_id, args.ub_tools.resolve(), traffic)
+                else:
+                    write_csv(traffic, TRAFFIC_COLUMNS, traffic_rows(case_id))
                 import_shared(case, topology.resolve(), traffic)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(2, f"{parser.prog}: {error}\n")
 
 

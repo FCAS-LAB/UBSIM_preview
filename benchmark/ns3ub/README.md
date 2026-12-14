@@ -37,6 +37,10 @@ python3 scripts/generate_lingqu_traffic.py
 python3 scripts/run_ns3ub.py 'benchmark/ns3ub/cases/集合通信/p2p/03_1mb'
 ```
 
+点对点、按流和逐 token All-to-Allv 由 [合并版生成器](../../scripts/traffic_maker_merged.py) 提供，模式分别为 `pair`、`alltoallv` 和 `alltoallv_pertoken`。混合案例沿用生成器的 KV 目标及字节数，并在案例中用 `MEM_LOAD` 表示读取。
+
+04–06 由上游 `ns-3-ub-tools` 的 `ub_tools.py`（提交 `2900917`）生成。要调用该工具，在已装好其 Python 依赖的环境中为 `generate_lingqu_traffic.py` 传入 `--ub-tools /path/to/ub_tools.py`。本地默认生成方式使用同一 pairwise 排列，无需另外检出上游工具。两种方式都把 511 个远端节点放进同一 phase。
+
 正式赛题 CSV 到位后，用同一公共拓扑，在独立案例目录原样导入。
 
 ```bash

@@ -47,8 +47,7 @@ class TestTrafficInput(unittest.TestCase):
                                     for node in (task.source, task.destination))
                 self.assertEqual(endpoints, Counter(range(512)))
                 self.assertEqual({task.data_size for task in tasks.values()}, {mib * 1024**2})
-                self.assertTrue(any(task.source // 256 == task.destination // 256
-                                    for task in tasks.values()))
+                self.assertTrue(all(task.source < 256 <= task.destination for task in tasks.values()))
 
     def test_lingqu_all2all_divides_total_across_remote_ranks(self):
         for name, mib in (("04_1gb_total", 1024), ("05_128mb_total", 128), ("06_16mb_total", 16)):
@@ -69,6 +68,15 @@ class TestTrafficInput(unittest.TestCase):
                 self.assertEqual(len({(task.source, task.destination) for task in reads}), len(reads))
                 self.assertEqual({task.data_size for task in reads}, {size})
                 self.assertTrue(all(256 <= task.destination < 512 for task in reads))
+                self.assertEqual({task.task_id for task in reads}, set(range(256 * 8)))
+
+    def test_lingqu_token_routing_keeps_each_remote_expert_choice(self):
+        traffic = LINGQU / "all2allv/token_routing/22_bs64_ep128/traffic.csv"
+        tasks = read_traffic(traffic.read_bytes())
+        self.assertEqual({task.data_size for task in tasks.values()}, {7 * 1024})
+        self.assertLess(len({(task.source, task.destination) for task in tasks.values()}), len(tasks))
+        self.assertTrue(all(0 <= task.source < 128 and 0 <= task.destination < 128
+                            and task.source != task.destination for task in tasks.values()))
 
 
 class TestNs3UbBenchmarks(unittest.TestCase):
