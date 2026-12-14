@@ -1,8 +1,18 @@
 # 独立 NS-3-UB Benchmark
 
+## 环境要求
+
+### 基础软件
+
+Linux 或 macOS，Python 3.10 及以上。从源码构建还需 Git、Bash、CMake 3.16 及以上、支持 C++20 的编译器、Make 或 Ninja、`pkg-config`，以及 `libzmq`、`fmt` 和 `spdlog` 开发库。
+
+### 硬件
+
+单台 CPU 主机即可运行。16 GiB 内存的 macOS arm64 主机已实测跑通 512 节点的 06、18、30 号案例，关闭详细 trace 时，三者的进程树 RSS 峰值最高约 3.40 GiB。运行输出保存在 `runs/`，开启详细 trace 会增加磁盘占用。
+
 ## 构建与运行
 
-在仓库根目录执行。运行需要 Python 3.10 或更高版本。构建需要 CMake、C++ 工具链、libzmq、fmt 和 spdlog。也可使用项目的 [Docker 开发环境](../../docs/build_docker_usage.md)。
+在仓库根目录执行。
 
 ```bash
 git submodule update --init --recursive sims/ns-3-ub
