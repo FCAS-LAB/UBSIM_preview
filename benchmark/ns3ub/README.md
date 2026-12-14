@@ -8,7 +8,7 @@ Linux 或 macOS，Python 3.10 及以上。从源码构建还需 Git、Bash、CMa
 
 ### 硬件
 
-单台 CPU 主机即可运行。16 GiB 内存的 macOS arm64 主机已实测跑通 512 节点的 06、18、30 号案例，关闭详细 trace 时，三者的进程树 RSS 峰值最高约 3.40 GiB。运行输出保存在 `runs/`，开启详细 trace 会增加磁盘占用。
+单台 CPU 主机，建议内存不低于 8 GB。
 
 ## 构建与运行
 
