@@ -6,6 +6,6 @@
 python3 scripts/run_ns3ub.py benchmark/ns3ub/smoke/p2p
 ```
 
-灵衢赛题的 [基础配置](ns3ub/base/README.md) 和 [建模说明](ns3ub/README.md) 包含 512 卡拓扑生成方法及正式流量导入方法。
+灵衢赛题的 [拓扑示例](ns3ub/cases/topoexample/README.md) 和 [流量案例](ns3ub/cases/集合通信/README.md) 包含 512 卡拓扑生成方法及正式流量导入方法。
 
 需要 CPU 指令执行、Guest 应用或计算负载时，使用 [gem5 联合仿真](gem5/README.md)。

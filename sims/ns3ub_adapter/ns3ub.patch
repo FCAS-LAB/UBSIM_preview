@@ -383,10 +383,48 @@ index f5ea132..96de76c 100644
          void DoDispose() override;
          Ptr<UbApiLdst> m_apiLdst;
 diff --git a/src/unified-bus/model/ub-app.cc b/src/unified-bus/model/ub-app.cc
-index 37a600c..12683d7 100644
+index 37a600c4..3485a85b 100644
 --- a/src/unified-bus/model/ub-app.cc
 +++ b/src/unified-bus/model/ub-app.cc
-@@ -91,7 +91,7 @@ void UbApp::SendTraffic(TrafficRecord record)
+@@ -20,6 +20,20 @@ TypeId UbApp::GetTypeId(void)
+             .SetParent<Application>()
+             .SetGroupName("UnifiedBus")
+             .AddConstructor<UbApp>()
++            .AddAttribute("InitiatorProtocolDispatchDelay",
++                          "Time from task admission to protocol submission.",
++                          TimeValue(Seconds(0)),
++                          MakeTimeAccessor(&UbApp::m_dispatchDelay),
++                          MakeTimeChecker(Seconds(0)))
++            .AddAttribute("InitiatorProtocolCompletionVisibilityDelay",
++                          "Time from protocol completion to application-visible completion.",
++                          TimeValue(Seconds(0)),
++                          MakeTimeAccessor(&UbApp::m_completionVisibilityDelay),
++                          MakeTimeChecker(Seconds(0)))
++            .AddTraceSource("TaskAdmitted",
++                            "Task ready at the initiator before protocol dispatch.",
++                            MakeTraceSourceAccessor(&UbApp::m_taskAdmitted),
++                            "ns3::TracedCallback::Uint32")
+             .AddAttribute("EnableMultiPath",
+                           "Enable Multi Path",
+                           BooleanValue(false),
+@@ -73,6 +87,16 @@ void UbApp::DoDispose(void)
+ }
+ 
+ void UbApp::SendTraffic(TrafficRecord record)
++{
++    m_taskAdmitted(record.taskId);
++    if (m_dispatchDelay.IsStrictlyPositive()) {
++        Simulator::Schedule(m_dispatchDelay, &UbApp::DispatchTraffic, Ptr<UbApp>(this), record);
++        return;
++    }
++    DispatchTraffic(record);
++}
++
++void UbApp::DispatchTraffic(TrafficRecord record)
+ {
+     if (record.priority == 0) {
+         NS_LOG_DEBUG("Task uses the highest priority, not recommended.");
+@@ -91,7 +115,7 @@ void UbApp::SendTraffic(TrafficRecord record)
          SetFinishCallback(MakeCallback(&UbApp::OnMemTaskCompleted, this), ldst);
          NS_LOG_INFO("MEM Task Starts, taskId: " << record.taskId);
          MemTaskStartsNotify(GetNode()->GetId(), record.taskId);
@@ -395,6 +433,40 @@ index 37a600c..12683d7 100644
                            record.taskId, type, threadId);
          threadId++;
          if (threadId >= ldst->GetThreadNum()) {
+@@ -129,6 +153,16 @@ void UbApp::SendTraffic(TrafficRecord record)
+ }
+ 
+ void UbApp::OnTaskCompleted(uint32_t taskId, uint32_t jettyNum)
++{
++    if (m_completionVisibilityDelay.IsStrictlyPositive()) {
++        Simulator::Schedule(m_completionVisibilityDelay,
++                            &UbApp::MakeWqeCompletionVisible, Ptr<UbApp>(this), taskId, jettyNum);
++        return;
++    }
++    MakeWqeCompletionVisible(taskId, jettyNum);
++}
++
++void UbApp::MakeWqeCompletionVisible(uint32_t taskId, uint32_t jettyNum)
+ {
+     NS_LOG_FUNCTION(this << taskId);
+     NS_LOG_INFO("WQE Completes, jettyNum: " << jettyNum << " taskId: " << taskId);
+@@ -150,6 +184,16 @@ void UbApp::OnTestTaskCompleted(uint32_t taskId, uint32_t jettyNum)
+ }
+ 
+ void UbApp::OnMemTaskCompleted(uint32_t taskId)
++{
++    if (m_completionVisibilityDelay.IsStrictlyPositive()) {
++        Simulator::Schedule(m_completionVisibilityDelay,
++                            &UbApp::MakeMemCompletionVisible, Ptr<UbApp>(this), taskId);
++        return;
++    }
++    MakeMemCompletionVisible(taskId);
++}
++
++void UbApp::MakeMemCompletionVisible(uint32_t taskId)
+ {
+     NS_LOG_FUNCTION(this << taskId);
+     NS_LOG_INFO("MEM Task Completes, taskId: " << taskId);
 diff --git a/src/unified-bus/model/ub-controller.cc b/src/unified-bus/model/ub-controller.cc
 index 6f5740c..198c739 100644
 --- a/src/unified-bus/model/ub-controller.cc
@@ -1375,10 +1447,16 @@ index 0000000..f4fd593
 +
 +#endif
 diff --git a/src/unified-bus/model/ub-switch.cc b/src/unified-bus/model/ub-switch.cc
-index 0e5c5558..98a2bc56 100644
+index 0e5c5558..fbc51b2f 100644
 --- a/src/unified-bus/model/ub-switch.cc
 +++ b/src/unified-bus/model/ub-switch.cc
-@@ -31,6 +31,11 @@ TypeId UbSwitch::GetTypeId (void)
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#include <algorithm>
+ #include <iostream>
+ #include "ns3/ipv4.h"
+ #include "ns3/packet.h"
+@@ -31,6 +32,16 @@ TypeId UbSwitch::GetTypeId (void)
                        BooleanValue(false),
                        MakeBooleanAccessor(&UbSwitch::m_isPFCEnable),
                        MakeBooleanChecker())
@@ -1387,10 +1465,15 @@ index 0e5c5558..98a2bc56 100644
 +                      BooleanValue(false),
 +                      MakeBooleanAccessor(&UbSwitch::m_forwardingPipelineEnabled),
 +                      MakeBooleanChecker())
++        .AddAttribute("SwitchFabricRate",
++                      "Aggregate forwarded bit rate per switch across all ports (0 disables the limiter).",
++                      DataRateValue(DataRate(0)),
++                      MakeDataRateAccessor(&UbSwitch::m_fabricRate),
++                      MakeDataRateChecker())
          .AddTraceSource("LastPacketTraversesNotify",
                          "Last Packet Traverses, NodeId",
                          MakeTraceSourceAccessor(&UbSwitch::m_traceLastPacketTraversesNotify),
-@@ -62,6 +67,15 @@ void UbSwitch::Init()
+@@ -62,6 +73,15 @@ void UbSwitch::Init()
      m_Ipv4Addr = utils::NodeIdToIp(node->GetId());
  }
  
@@ -1406,40 +1489,73 @@ index 0e5c5558..98a2bc56 100644
  void UbSwitch::DoDispose()
  {
      m_queueManager = nullptr;
-@@ -370,12 +384,11 @@ void UbSwitch::ForwardDataPacket(Ptr<UbPort> port, Ptr<Packet> packet)
+@@ -370,14 +390,36 @@ void UbSwitch::ForwardDataPacket(Ptr<UbPort> port, Ptr<Packet> packet)
      if (!m_routingProcess->GetSelectShortestPath()) {
          ChangePakcetRoutingPolicy(packet, true);
      }
 -    /* 缓存管理 */
 -    uint32_t inPort = port->GetIfIndex();
 -    uint8_t priority = m_datalinkHeader.GetPacketVL();
--    if (!m_queueManager->CheckIngress(inPort, priority, packet->GetSize())) {
--        // Drop
--        NS_LOG_WARN("Ingress memory not enough. Packet Dropped!");
 +    const uint32_t inPort = port->GetIfIndex();
 +    const uint8_t priority = m_datalinkHeader.GetPacketVL();
-+    if (m_forwardingDelay.IsStrictlyPositive()) {
-+        Simulator::Schedule(m_forwardingDelay, &UbSwitch::SendPacket, this, packet,
-+                            inPort, static_cast<uint32_t>(outPort), priority);
+     if (!m_queueManager->CheckIngress(inPort, priority, packet->GetSize())) {
+-        // Drop
+         NS_LOG_WARN("Ingress memory not enough. Packet Dropped!");
          return;
      }
-     SendPacket(packet, inPort, outPort, priority);
-@@ -449,6 +462,10 @@ void UbSwitch::GetLdstRoutingKey(Ptr<Packet> packet, RoutingKey &rtKey)
-  */
- void UbSwitch::SendPacket(Ptr<Packet> packet, uint32_t inPort, uint32_t outPort, uint32_t priority)
- {
-+    if (!m_queueManager->CheckIngress(inPort, priority, packet->GetSize())) {
-+        NS_LOG_WARN("Ingress memory not enough. Packet Dropped!");
++    m_queueManager->PushIngress(inPort, priority, packet->GetSize());
++    if (IsPFCEnable()) {
++        port->m_flowControl->HandleReceivedPacket(packet);
++    }
++
++    auto delay = m_forwardingDelay;
++    const auto rate = m_fabricRate.GetBitRate();
++    if (m_nodeType == UB_SWITCH && rate != 0) {
++        // Each forwarded packet uses the shared fabric once. The fixed forwarding
++        // latency can overlap with the following packet's fabric service.
++        const auto now = Simulator::Now();
++        const int64x64_t nowPs(now.GetPicoSeconds());
++        const auto servicePs = int64x64_t(uint64_t{packet->GetSize()} * 8) /
++                               int64x64_t(rate) * int64x64_t(uint64_t{1000000000000});
++        m_fabricReadyPs = std::max(nowPs, m_fabricReadyPs) + servicePs;
++        // Carry the fractional picoseconds across packets in a busy period.
++        const auto releasePs = m_fabricReadyPs.GetHigh() + (m_fabricReadyPs.GetLow() != 0);
++        delay += PicoSeconds(releasePs) - now;
++    }
++    if (delay.IsStrictlyPositive()) {
++        Simulator::Schedule(delay, &UbSwitch::SendPacket, Ptr<UbSwitch>(this), packet,
++                            inPort, static_cast<uint32_t>(outPort), priority);
 +        return;
 +    }
+     SendPacket(packet, inPort, outPort, priority);
+ }
+ 
+@@ -450,12 +492,7 @@ void UbSwitch::GetLdstRoutingKey(Ptr<Packet> packet, RoutingKey &rtKey)
+ void UbSwitch::SendPacket(Ptr<Packet> packet, uint32_t inPort, uint32_t outPort, uint32_t priority)
+ {
      auto node = GetObject<Node>();
-     Ptr<UbPort> recvPort = DynamicCast<ns3::UbPort>(node->GetDevice(inPort));
+-    Ptr<UbPort> recvPort = DynamicCast<ns3::UbPort>(node->GetDevice(inPort));
      m_voq[outPort][priority][inPort]->Push(packet);
+-    m_queueManager->PushIngress(inPort, priority, packet->GetSize());
+-    if (IsPFCEnable()) {
+-        recvPort->m_flowControl->HandleReceivedPacket(packet);
+-    }
+     m_queueManager->PushEgress(outPort, priority, packet->GetSize());
+     Ptr<UbPort> sendPort = DynamicCast<ns3::UbPort>(node->GetDevice(outPort));
+     sendPort->TriggerTransmit();
 diff --git a/src/unified-bus/model/ub-switch.h b/src/unified-bus/model/ub-switch.h
-index f722cdc3..a7ca7850 100644
+index f722cdc3..13380157 100644
 --- a/src/unified-bus/model/ub-switch.h
 +++ b/src/unified-bus/model/ub-switch.h
-@@ -55,6 +55,7 @@ public:
+@@ -5,6 +5,7 @@
+ #include <vector>
+ #include <unordered_map>
+ #include <queue>
++#include "ns3/data-rate.h"
+ #include "ns3/ub-routing-process.h"
+ #include "ns3/ub-queue-manager.h"
+ #include "ns3/node.h"
+@@ -55,6 +56,7 @@ public:
      {
          m_vlNum = vlNum;
      }
@@ -1447,12 +1563,14 @@ index f722cdc3..a7ca7850 100644
      UbNodeType_t GetNodeType() {return m_nodeType;}
      void SetNodeType(UbNodeType_t type) {m_nodeType = type;}
      uint32_t GetPortsNum() {return m_portsNum;}
-@@ -101,6 +102,8 @@ private:
+@@ -101,6 +103,10 @@ private:
      UbNodeType_t m_nodeType;
      uint32_t m_portsNum = 1025;
      Ptr<UbSwitchAllocator> m_allocator;
 +    bool m_forwardingPipelineEnabled;
 +    Time m_forwardingDelay;
++    DataRate m_fabricRate;
++    int64x64_t m_fabricReadyPs;
      uint32_t m_vlNum = 16;
      VirtualOutputQueue_t m_voq; // virtualOutputQueue[outport][priority][inport] for DOD
      Ptr<UbRoutingProcess> m_routingProcess;   // Router Model
@@ -1704,3 +1822,106 @@ index 629a72b5..73814fb3 100644
         OPTYPE,
         PRIORITY,
         DELAY,
+diff --git a/src/unified-bus/model/ub-app.h b/src/unified-bus/model/ub-app.h
+index 959c36e1..2bece230 100644
+--- a/src/unified-bus/model/ub-app.h
++++ b/src/unified-bus/model/ub-app.h
+@@ -58,6 +58,13 @@ protected:
+     void DoDispose(void) override;
+ 
+ private:
++    void DispatchTraffic(TrafficRecord record);
++    void MakeWqeCompletionVisible(uint32_t taskId, uint32_t jettyNum);
++    void MakeMemCompletionVisible(uint32_t taskId);
++
++    Time m_dispatchDelay;
++    Time m_completionVisibilityDelay;
++    TracedCallback<uint32_t> m_taskAdmitted;
+     TracedCallback<uint32_t, uint32_t> m_traceMemTaskStartsNotify;
+     TracedCallback<uint32_t, uint32_t> m_traceMemTaskCompletesNotify;
+     TracedCallback<uint32_t, uint32_t, uint32_t> m_traceWqeTaskStartsNotify;
+diff --git a/src/unified-bus/model/protocol/ub-transport.cc b/src/unified-bus/model/protocol/ub-transport.cc
+index 4a6e96dc..fb38bf3d 100644
+--- a/src/unified-bus/model/protocol/ub-transport.cc
++++ b/src/unified-bus/model/protocol/ub-transport.cc
+@@ -23,6 +23,11 @@ TypeId UbTransportChannel::GetTypeId(void)
+     static TypeId tid = TypeId("ns3::UbTransportChannel")
+         .SetParent<UbIngressQueue>()
+         .SetGroupName("UnifiedBus")
++        .AddAttribute("TargetExecutionDelay",
++                      "Fixed target execution interval before releasing a data ACK.",
++                      TimeValue(Seconds(0)),
++                      MakeTimeAccessor(&UbTransportChannel::m_targetExecutionDelay),
++                      MakeTimeChecker(Seconds(0)))
+         .AddAttribute("EnableRetrans",
+                       "Enable transport-layer retransmission.",
+                       BooleanValue(false),
+@@ -511,17 +516,7 @@ void UbTransportChannel::RecvDataPacket(Ptr<Packet> p)
+         ackp->AddHeader(NetworkHeader);
+         UbDataLink::GenPacketHeader(ackp, false, true, pktHeader.GetCreditTargetVL(), pktHeader.GetPacketVL(),
+             0, 1, UbDatalinkHeaderConfig::PACKET_IPV4);
+-        m_ackQ.push(ackp); // 将ack放入队列
+-        NS_LOG_DEBUG("[Transport channel] Send ack. "
+-                  << " PacketUid: "  << ackp->GetUid()
+-                  << " Tpn: " << m_tpn
+-                  << " Psn: " << m_psnRecvNxt - 1
+-                  << " PacketType: Ack"
+-                  << " Src: " << m_src
+-                  << " Dst: " << m_dest
+-                  << " PacketSize: " << ackp->GetSize());
+-        Ptr<UbPort> port = DynamicCast<UbPort>(NodeList::GetNode(m_nodeId)->GetDevice(m_sport));
+-        port->TriggerTransmit(); // 触发发送
++        ScheduleDataAck(ackp);
+         return;
+     }
+     uint32_t psnStart = 0;
+@@ -577,17 +572,24 @@ void UbTransportChannel::RecvDataPacket(Ptr<Packet> p)
+     ackp->AddHeader(NetworkHeader);
+     UbDataLink::GenPacketHeader(ackp, false, true, pktHeader.GetCreditTargetVL(), pktHeader.GetPacketVL(),
+         0, 1, UbDatalinkHeaderConfig::PACKET_IPV4);
+-    m_ackQ.push(ackp); // 将ack放入队列
+-    NS_LOG_DEBUG("[Transport channel] Send ack. "
+-                  << " PacketUid: "  << ackp->GetUid()
+-                  << " Tpn: " << m_tpn
+-                  << " Psn: " << m_psnRecvNxt - 1
+-                  << " PacketType: Ack"
+-                  << " Src: " << m_src
+-                  << " Dst: " << m_dest
+-                  << " PacketSize: " << ackp->GetSize());
+-    Ptr<UbPort> port = DynamicCast<UbPort>(NodeList::GetNode(m_nodeId)->GetDevice(m_sport));
+-    port->TriggerTransmit(); // 触发发送
++    ScheduleDataAck(ackp);
++}
++
++void UbTransportChannel::ScheduleDataAck(Ptr<Packet> packet)
++{
++    if (m_targetExecutionDelay.IsStrictlyPositive()) {
++        Simulator::Schedule(m_targetExecutionDelay, &UbTransportChannel::EnqueueDataAck,
++                            Ptr<UbTransportChannel>(this), packet);
++        return;
++    }
++    EnqueueDataAck(packet);
++}
++
++void UbTransportChannel::EnqueueDataAck(Ptr<Packet> packet)
++{
++    m_ackQ.push(packet);
++    auto port = DynamicCast<UbPort>(NodeList::GetNode(m_nodeId)->GetDevice(m_sport));
++    port->TriggerTransmit();
+ }
+ 
+ void UbTransportChannel::ReTxTimeout()
+diff --git a/src/unified-bus/model/protocol/ub-transport.h b/src/unified-bus/model/protocol/ub-transport.h
+index 400e8d6c..5d4c8234 100644
+--- a/src/unified-bus/model/protocol/ub-transport.h
++++ b/src/unified-bus/model/protocol/ub-transport.h
+@@ -215,6 +215,9 @@ public:
+     uint32_t GetSrc() { return m_src; }
+     uint32_t GetDest() { return m_dest; }
+ private:
++    void ScheduleDataAck(Ptr<Packet> packet);
++    void EnqueueDataAck(Ptr<Packet> packet);
++    Time m_targetExecutionDelay;
+     void DoDispose() override;
+ 
+     TracedCallback<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t> m_traceFirstPacketSendsNotify;

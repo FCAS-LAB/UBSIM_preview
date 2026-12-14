@@ -138,6 +138,11 @@ TypeId UbMemoryManager::GetTypeId(void)
     static TypeId tid = TypeId("ns3::UbMemoryManager")
                             .SetParent<Object>()
                             .SetGroupName("UnifiedBus")
+                            .AddAttribute("TargetExecutionDelay",
+                                          "Fixed target processing time per native LD/ST request.",
+                                          TimeValue(NanoSeconds(66)),
+                                          MakeTimeAccessor(&UbMemoryManager::m_processingDelay),
+                                          MakeTimeChecker(Seconds(0)))
                             .AddAttribute("UseUbsimMemDev",
                                           "Whether to use ubsim memdev for memory operations.",
                                           BooleanValue(false),
@@ -153,7 +158,6 @@ TypeId UbMemoryManager::GetTypeId(void)
 
 
 UbMemoryManager::UbMemoryManager()
-    : m_processingDelay(NanoSeconds(66))
 {
     NS_LOG_FUNCTION(this);
 }

@@ -11,3 +11,5 @@
 *.patch text eol=lf -whitespace
 .gitmodules text eol=lf
 .gitignore text eol=lf
+# 流量文件按原始字节校验 SHA256，保留导入文件的换行符。
+/benchmark/ns3ub/**/traffic.csv -text

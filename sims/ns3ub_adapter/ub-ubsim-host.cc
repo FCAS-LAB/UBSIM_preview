@@ -46,9 +46,8 @@ public:
 
     void Connect(Ptr<UbApp> app)
     {
-        app->TraceConnectWithoutContext("MemTaskStartsNotify", MakeCallback(&FlowTrace::Start, this));
+        app->TraceConnectWithoutContext("TaskAdmitted", MakeCallback(&FlowTrace::Start, this));
         app->TraceConnectWithoutContext("MemTaskCompletesNotify", MakeCallback(&FlowTrace::Complete, this));
-        app->TraceConnectWithoutContext("WqeTaskStartsNotify", MakeCallback(&FlowTrace::StartWqe, this));
         app->TraceConnectWithoutContext("WqeTaskCompletesNotify", MakeCallback(&FlowTrace::CompleteWqe, this));
     }
 
@@ -59,7 +58,7 @@ public:
     }
 
 private:
-    void Start(uint32_t, uint32_t id)
+    void Start(uint32_t id)
     {
         m_file << "start," << id << ',' << Simulator::Now().GetPicoSeconds() << '\n';
     }
@@ -77,7 +76,6 @@ private:
         }
     }
 
-    void StartWqe(uint32_t node, uint32_t, uint32_t id) { Start(node, id); }
     void CompleteWqe(uint32_t node, uint32_t, uint32_t id) { Complete(node, id); }
 
     std::ofstream m_file;

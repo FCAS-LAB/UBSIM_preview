@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,6 +17,9 @@ from scripts.run_ns3ub import ROOT, find_binary
 SMOKE = ROOT / "benchmark/ns3ub/smoke"
 RUNNER = ROOT / "scripts/run_ns3ub.py"
 PREPARE = ROOT / "scripts/prepare_ns3ub_case.py"
+CASES = ROOT / "benchmark/ns3ub/cases"
+SHARED_800G = CASES / "topoexample/lingqu_512_800g"
+SHARED_400G = CASES / "topoexample/lingqu_512_400g"
 CROSS_LEAF_TRAFFIC = (
     "taskId,sourceNode,destNode,dataSize(Byte),opType,priority,delay,phaseId,dependOnPhases\n"
     "0,0,511,64,URMA_WRITE,7,10ns,0,\n"
@@ -117,6 +121,129 @@ class TestNs3UbBenchmarks(unittest.TestCase):
                     topology.write_text(topology.read_text().replace(",30ns", ",40ns"))
                     _, longer_links, _ = self.simulate(case)
                     self.assertAlmostEqual(longer_links["makespan_ns"] - no_forward_delay["makespan_ns"], 8 * 10)
+
+    def test_catalog_links_and_shared_case_import(self):
+        catalog = CASES / "集合通信"
+        entries = sorted(catalog.rglob("traffic.csv"))
+        self.assertEqual(sorted(int(path.parent.name.split("_")[0]) for path in entries), list(range(1, 31)))
+        allowed_topologies = {SHARED_800G.resolve(), SHARED_400G.resolve()}
+        for traffic in entries:
+            selected = (traffic.parent / "topology.csv").resolve().parent
+            self.assertIn(selected, allowed_topologies)
+            for name in ("node.csv", "routing_table.csv"):
+                self.assertTrue((traffic.parent / name).samefile(selected / name))
+            self.assertTrue((traffic.parent / "network_attribute.txt").is_file())
+
+        case = self.tmp / "共享案例"
+        source = self.tmp / "engineering.csv"
+        payload = (CROSS_LEAF_TRAFFIC + "1,511,0,512,MEM_LOAD,2,3ns,1,0\n").replace("\n", "\r\n").encode()
+        source.write_bytes(payload)
+        for topology in (SHARED_800G, SHARED_400G):
+            attrs = (topology / "network_attribute.txt").read_bytes()
+            with self.subTest(topology=topology.name):
+                subprocess.run(
+                    [sys.executable, PREPARE, case, "--topology", topology, "--traffic", source],
+                    check=True, capture_output=True, text=True, timeout=20,
+                )
+                self.assertTrue((case / "node.csv").samefile(topology / "node.csv"))
+                self.assertEqual((case / "traffic.csv").read_bytes(), payload)
+                self.assertFalse((case / "network_attribute.txt").is_symlink())
+                self.assertIn(b'::QueuePriority "2"', (case / "network_attribute.txt").read_bytes())
+                self.assertEqual((topology / "network_attribute.txt").read_bytes(), attrs)
+                run, summary, _ = self.simulate(case)
+                self.assertEqual(summary["completed_flows"], 2)
+                self.assertEqual(summary["traffic_sha256"], hashlib.sha256(payload).hexdigest())
+                self.assertEqual((run / "trace/topology.csv").read_bytes(), (topology / "topology.csv").read_bytes())
+
+        source.write_bytes(payload.replace(b"64,URMA_WRITE", b"65,URMA_WRITE"))
+        different = subprocess.run(
+            [sys.executable, PREPARE, case, "--traffic", source],
+            capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(different.returncode, 2, different.stderr)
+        self.assertEqual((case / "traffic.csv").read_bytes(), payload)
+
+    def test_competition_endpoint_delays_and_dependencies(self):
+        case = self.fixture("mixed", "endpoint timing")
+        (case / "traffic.csv").write_text(
+            CROSS_LEAF_TRAFFIC.splitlines()[0] + "\n"
+            "0,0,3,64,URMA_WRITE,7,10ns,0,\n"
+            "1,3,0,512,MEM_STORE,1,11ns,1,0\n"
+            "2,0,3,512,MEM_LOAD,1,13ns,2,1\n"
+        )
+        path = case / "network_attribute.txt"
+        defaults = path.read_text()
+        timing = {
+            "ns3::UbApp::InitiatorProtocolDispatchDelay": 628,
+            "ns3::UbTransportChannel::TargetExecutionDelay": 480,
+            "ns3::UbMemoryManager::TargetExecutionDelay": 480,
+            "ns3::UbApp::InitiatorProtocolCompletionVisibilityDelay": 280,
+        }
+
+        def run_with(enabled):
+            path.write_text(defaults + "".join(
+                f'default {attribute} "+{delay if attribute in enabled else 0}ns"\n'
+                for attribute, delay in timing.items()
+            ))
+            return self.simulate(case)[2]
+
+        base = run_with(set())
+        self.assertEqual(float(base[0]["start_time"]), 10)
+        for attribute, delay in timing.items():
+            flows = run_with({attribute})
+            for task_id in flows:
+                observed = float(flows[task_id]["flow_completion_time"]) - float(base[task_id]["flow_completion_time"])
+                expected = delay
+                if "UbTransportChannel" in attribute and task_id != 0:
+                    expected = 0
+                if "UbMemoryManager" in attribute and task_id == 0:
+                    expected = 0
+                self.assertAlmostEqual(observed, expected, msg=f"{attribute}, task {task_id}")
+            self.assertAlmostEqual(float(flows[1]["start_time"]), float(flows[0]["completion_time"]) + 11)
+            self.assertAlmostEqual(float(flows[2]["start_time"]), float(flows[1]["completion_time"]) + 13)
+
+    def test_switch_allocation_delay_and_shared_fabric(self):
+        case = self.fixture("mixed", "switch timing")
+        (case / "traffic.csv").write_text(
+            CROSS_LEAF_TRAFFIC.splitlines()[0] + "\n"
+            "0,0,3,64,URMA_WRITE,7,10ns,0,\n"
+            "1,1,2,64,URMA_WRITE,2,10ns,0,\n"
+        )
+        path = case / "network_attribute.txt"
+        defaults = path.read_text()
+        _, baseline, _ = self.simulate(case)
+        path.write_text(defaults.replace('AllocationTime "+0ns"', 'AllocationTime "+6670ps"'))
+        _, allocated, _ = self.simulate(case)
+        self.assertAlmostEqual(allocated["makespan_ns"] - baseline["makespan_ns"], 2 * 6.67)
+
+        def outgoing(run, port):
+            trace = run / f"trace/runlog/PortTrace_node_4_port_{port}.tr"
+            match = re.search(r"\[([\d.e+-]+)us\] Port Tx, .*PacketSize: (\d+)", trace.read_text())
+            return float(match[1]) * 1000, int(match[2])
+
+        path.write_text(defaults + 'default ns3::UbSwitch::SwitchFabricRate "8Gbps"\n')
+        run, _, _ = self.simulate(case)
+        first, second = sorted(outgoing(run, port) for port in (2, 3))
+        # At 8 Gbps, forwarding one byte takes one nanosecond. Both ingress
+        # packets are simultaneous and use different egress ports.
+        self.assertAlmostEqual(second[0] - first[0], second[1])
+
+    def test_backlogged_switch_port_allocation_spacing(self):
+        case = self.fixture("mixed", "backlogged port")
+        traffic = CROSS_LEAF_TRAFFIC.splitlines()[0] + "\n" + "".join(
+            f"{task},0,3,64,URMA_WRITE,7,10ns,0,\n" for task in range(8)
+        )
+        (case / "traffic.csv").write_text(traffic)
+        attrs = case / "network_attribute.txt"
+        attrs.write_text(attrs.read_text().replace('AllocationTime "+0ns"', 'AllocationTime "+6670ps"'))
+        run, summary, _ = self.simulate(case)
+        self.assertEqual(summary["completed_flows"], 8)
+        trace = (run / "trace/runlog/PortTrace_node_4_port_3.tr").read_text()
+        traces = re.findall(r"\[([\d.e+-]+)us\] Port Tx, .*PacketSize: (\d+)", trace)
+        self.assertEqual(len(traces), 8)
+        times = [float(time) * 1000 for time, _ in traces]
+        for first, second in zip(times, times[1:]):
+            self.assertAlmostEqual(second - first, 6.67, places=2)
 
     def test_required_files_fault_and_input_hash(self):
         case = self.fixture("p2p", "validate")
