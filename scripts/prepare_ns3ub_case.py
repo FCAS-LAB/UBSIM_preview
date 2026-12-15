@@ -14,7 +14,7 @@ from pathlib import Path
 from run_ns3ub import ROOT, TRAFFIC_COLUMNS, TrafficTask, read_traffic
 
 NETWORK_TEMPLATE = ROOT / "benchmark/ns3ub/cases/topoexample/base_32/network_attribute.txt"
-NODE_COLUMNS = ("nodeId", "nodeType", "portNum", "forwardDelay")
+NODE_COLUMNS = ("nodeId", "nodeType", "portNum", "allocationDelay", "forwardDelay")
 LINK_COLUMNS = ("nodeId1", "portId1", "nodeId2", "portId2", "bandwidth", "delay")
 ROUTE_COLUMNS = ("nodeId", "dstNodeId", "dstPortId", "outPorts", "metrics")
 CHANNEL_COLUMNS = ("nodeId1", "portId1", "tpn1", "nodeId2", "portId2", "tpn2", "priority", "metric")
@@ -22,11 +22,11 @@ VL_COUNT = 8
 TOPOLOGY_FILES = ("node.csv", "topology.csv", "routing_table.csv")
 ATTRIBUTES = "network_attribute.txt"
 COMPETITION_TIMING = """default ns3::UbSwitch::SwitchFabricRate "102400Gbps"
-default ns3::UbQueueManager::BufferSize "12582912"
-default ns3::UbApp::InitiatorProtocolDispatchDelay "+628ns"
-default ns3::UbTransportChannel::TargetExecutionDelay "+480ns"
-default ns3::UbMemoryManager::TargetExecutionDelay "+480ns"
-default ns3::UbApp::InitiatorProtocolCompletionVisibilityDelay "+280ns"
+default ns3::UbApp::EnablePlannedTpConnectionDestroy "false"
+default ns3::UbQueueManager::ReservePerQueueBytes "12582912"
+default ns3::UbController::InitiatorProtocolDispatchDelay "+628ns"
+default ns3::UbTransaction::TargetExecutionDelay "+480ns"
+default ns3::UbController::InitiatorProtocolCompletionVisibilityDelay "+280ns"
 """
 
 
@@ -112,12 +112,11 @@ def write_workload(case: Path, tasks: dict[int, TrafficTask], payload: bytes | N
 def with_memory_priority(attributes: str, priority: int | None) -> str:
     if priority is None:
         return attributes
-    for owner in ("UbApiLdst", "UbApiLdstThread"):
-        key = f"ns3::{owner}::QueuePriority"
-        setting = f'default {key} "{priority}"'
-        attributes, count = re.subn(rf'^default\s+{key}\s+"[^"]+"', setting, attributes, flags=re.M)
-        if count == 0:
-            attributes = f"{attributes.rstrip()}\n{setting}\n"
+    key = "ns3::UbLdstInstance::QueuePriority"
+    setting = f'default {key} "{priority}"'
+    attributes, count = re.subn(rf'^default\s+{key}\s+"[^"]+"', setting, attributes, flags=re.M)
+    if count == 0:
+        attributes = f"{attributes.rstrip()}\n{setting}\n"
     return attributes
 
 
@@ -213,14 +212,15 @@ def prepare(case: Path, cards: int, rate: int, traffic: Path | None, *, competit
     attributes = NETWORK_TEMPLATE.read_text()
     attributes = re.sub(r'(::UbDataRate )"\d+Gbps"', rf'\g<1>"{rate}Gbps"', attributes)
     if competition:
+        attributes = attributes.replace('UB_TRACE_ENABLE "true"', 'UB_TRACE_ENABLE "false"')
         attributes = attributes.replace('AllocationTime "+0ns"', 'AllocationTime "+6670ps"')
         attributes += "\n" + COMPETITION_TIMING
     case.mkdir(parents=True, exist_ok=True)
     nodes = [
-        (f"{first}..{first + endpoint_ports - 1}", "DEVICE", 1, "0ns")
+        (f"{first}..{first + endpoint_ports - 1}", "DEVICE", 1, "0ns", "0ns")
         for first in range(0, cards, endpoint_ports)
     ]
-    nodes.append((str(cards) if cards == end else f"{cards}..{end}", "SWITCH", switch_ports, "150ns"))
+    nodes.append((str(cards) if cards == end else f"{cards}..{end}", "SWITCH", switch_ports, "", "150ns"))
     write_csv(case / "node.csv", NODE_COLUMNS, nodes)
 
     links = []

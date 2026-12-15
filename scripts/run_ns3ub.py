@@ -108,12 +108,9 @@ def find_binary() -> Path:
             raise ValueError(f"UBSIM_NS3_BINARY is not an executable file: {binary}")
         return binary
 
-    search = ROOT / "sims/ns-3-ub"
-    build_dirs = [search / "build", *sorted(search.glob("build-*"))]
-    for build_dir in build_dirs:
-        for binary in sorted((build_dir / "scratch").glob("*-ub-ubsim-host*")):
-            if binary.is_file() and os.access(binary, os.X_OK):
-                return binary.resolve()
+    binary = ROOT / "build/ns3ub-v2.1/ub-ubsim-host"
+    if binary.is_file() and os.access(binary, os.X_OK):
+        return binary.resolve()
     raise ValueError("Build sims/ns3ub_adapter or set UBSIM_NS3_BINARY to ub-ubsim-host")
 
 
@@ -236,7 +233,16 @@ def run(benchmark: Path, timeout: float | None) -> int:
     run_dir = Path(tempfile.mkdtemp(prefix=stamp, dir=runs))
     trace = run_dir / "trace"
     trace.mkdir()
-    (trace / "traffic.csv").write_bytes(traffic)
+    # v2.1 standalone LD/ST has no physical address column. Retain the
+    # original input and its hash for imported legacy cases.
+    if len(traffic.partition(b"\n")[0].split(b",")) == 10:
+        (run_dir / "original_traffic.csv").write_bytes(traffic)
+        with (trace / "traffic.csv").open("wb") as stream:
+            for line in io.BytesIO(traffic):
+                columns = line.split(b",")
+                stream.write(b",".join(columns[:4] + columns[5:]))
+    else:
+        (trace / "traffic.csv").write_bytes(traffic)
     (trace / "network_attribute.txt").write_bytes(attributes)
     for name in NETWORK_FILES:
         shutil.copyfile(benchmark / name, trace / name)
@@ -262,6 +268,20 @@ def run(benchmark: Path, timeout: float | None) -> int:
                         pass
                     raise
             exit_code = return_code if return_code >= 0 else 128 - return_code
+            parse = re.findall(rb'^\s*global\s+UB_PARSE_TRACE_ENABLE\s+"([^"]+)"', attributes, re.M)
+            if exit_code == 0 and parse and parse[-1].lower() in {b"true", b"1"}:
+                # Invoke only the pinned tools, without interpolating paths into a shell.
+                tools = ROOT / "sims/ns-3-ub/scratch/ns-3-ub-tools/trace_analysis"
+                if not any((trace / "runlog").glob("TaskTrace*")):
+                    exit_code, error = 1, "Trace parser failed: missing task traces"
+                for script in ("task_statistics.py", "cal_throughput.py"):
+                    if error:
+                        break
+                    result = subprocess.run([sys.executable, str(tools / script), str(trace), "false"],
+                                            stdout=stdout, stderr=stderr, timeout=timeout)
+                    if result.returncode:
+                        exit_code, error = 1, f"Trace parser failed: {script}"
+                        break
         except subprocess.TimeoutExpired:
             exit_code, error = 124, f"Simulation exceeded the {timeout:g}s wall-clock timeout"
         except KeyboardInterrupt:

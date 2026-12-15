@@ -1,0 +1,372 @@
+diff --git a/src/unified-bus/examples/ub-case-runner.cc b/src/unified-bus/examples/ub-case-runner.cc
+index 85bca92..9e59126 100644
+--- a/src/unified-bus/examples/ub-case-runner.cc
++++ b/src/unified-bus/examples/ub-case-runner.cc
+@@ -48,6 +48,7 @@ struct QuickExampleOptions
+ {
+     bool test = false;
+     uint32_t mtpThreads = 0;
++    bool standalone = false;
+     uint32_t stopMs = 0;
+     uint32_t rngRun = 10;
+     std::string configPath;
+@@ -959,6 +960,14 @@ bool HandleAttributeQuery(int argc, char* argv[])
+ QuickExampleOptions ParseOptions(int argc, char* argv[])
+ {
+     QuickExampleOptions options;
++    // Preserve whitespace in the runner's path (CommandLine parses strings as tokens).
++    if (argc == 3 && std::string(argv[1]) == "--standalone")
++    {
++        options.standalone = true;
++        options.configPath = NormalizeCasePath(argv[2]);
++        UbTrafficGen::Get()->OpenFlowEvents(options.configPath + "/flow_events.csv");
++        return options;
++    }
+     std::string casePathArg;
+     std::string positionalCasePath;
+     CommandLine cmd;
+@@ -1162,6 +1171,7 @@ PhaseTiming RunScenario(const QuickExampleOptions& options,
+         Simulator::Stop(MilliSeconds(options.stopMs));
+     }
+     Simulator::Run();
++    UbTrafficGen::Get()->FinishFlowEvents();
+     timing.simulationEnd = std::chrono::high_resolution_clock::now();
+ 
+     const std::string runtimeStorageSnapshotPath =
+@@ -1177,7 +1187,11 @@ PhaseTiming RunScenario(const QuickExampleOptions& options,
+ 
+     UbUtils::Get()->PrintTimestamp("[run] Simulation finished.");
+     timing.traceStart = std::chrono::high_resolution_clock::now();
+-    UbUtils::Get()->ParseTrace(options.test);
++    // The standalone runner consumes the event stream directly.
++    if (!options.standalone)
++    {
++        UbUtils::Get()->ParseTrace(options.test);
++    }
+     timing.programEnd = std::chrono::high_resolution_clock::now();
+     return timing;
+ }
+diff --git a/src/unified-bus/model/protocol/ub-ldst-api.cc b/src/unified-bus/model/protocol/ub-ldst-api.cc
+index 7e94040..675a177 100644
+--- a/src/unified-bus/model/protocol/ub-ldst-api.cc
++++ b/src/unified-bus/model/protocol/ub-ldst-api.cc
+@@ -5,6 +5,7 @@
+ #include "ns3/log.h"
+ #include "ns3/simulator.h"
+ #include "ns3/ub-controller.h"
++#include "ns3/ub-transaction.h"
+ #include "ns3/ub-datatype.h"
+ #include "ns3/ub-ldst-endpoint.h"
+ #include "ns3/ub-ldst-packet-utils.h"
+@@ -508,6 +509,15 @@ UbLdstApi::RecvDataPacket(Ptr<Packet> packet, uint32_t ingressPort)
+     const UbTransactionOpcode responseOpcode = context.type == UbMemOperationType::LOAD
+                                         ? UbTransactionOpcode::READ_RESPONSE
+                                         : UbTransactionOpcode::TAACK;
++    const auto controller = NodeList::GetNode(m_nodeId)->GetObject<UbController>();
++    const auto delay = controller->GetUbTransaction()->GetTargetExecutionDelay();
++    if (delay.IsStrictlyPositive())
++    {
++        Simulator::Schedule(delay, [self, context, responseOpcode] {
++            self->SendRemoteResponse(context, responseOpcode, context.responseBytes, nullptr);
++        });
++        return;
++    }
+     SendRemoteResponse(context, responseOpcode, context.responseBytes, nullptr);
+ }
+ 
+diff --git a/src/unified-bus/model/ub-app.cc b/src/unified-bus/model/ub-app.cc
+index b2b83fc..5cdc1a4 100644
+--- a/src/unified-bus/model/ub-app.cc
++++ b/src/unified-bus/model/ub-app.cc
+@@ -438,6 +438,7 @@ UbApp::SendTraffic(UbTrafficGen::RuntimeTask task)
+     {
+         if (m_transportMode == TransportMode::CTP)
+         {
++            NS_ABORT_MSG_IF(task.remainingWriteBytes, "Long writes require RTP");
+             SendCtpUrmaTraffic(task);
+             return;
+         }
+@@ -486,6 +487,10 @@ UbApp::SendTraffic(UbTrafficGen::RuntimeTask task)
+             {
+                 wqe->SetAtomicOptions(*task.atomicOptions);
+             }
++            if (task.remainingWriteBytes)
++            {
++                m_longWrites.emplace(task.taskId, task);
++            }
+             ubFunc->PushWqeToJetty(wqe, m_jettyNum);
+         }
+         m_jettyNum++; // m_jettyNum 在client里是唯一的，不重复的
+@@ -505,6 +510,24 @@ UbApp::CompleteComputeTask(uint32_t taskId)
+ void
+ UbApp::OnTaskCompleted(uint32_t taskId, uint32_t jettyNum)
+ {
++    auto it = m_longWrites.find(taskId);
++    if (it != m_longWrites.end())
++    {
++        auto& task = it->second;
++        task.dataSize = std::min<uint64_t>(task.remainingWriteBytes, task.dataSize);
++        task.remainingWriteBytes -= task.dataSize;
++        auto function = GetNode()->GetObject<UbController>()->GetUbFunction();
++        auto wqe = function->CreateWqe(task.sourceNode, task.destNode, task.dataSize,
++                                       taskId, UbTrafficGen::GetUrmaTaskOpcode(task.op));
++        if (!task.remainingWriteBytes)
++        {
++            m_longWrites.erase(it);
++        }
++        Simulator::ScheduleNow([function, wqe, jettyNum] {
++            function->PushWqeToJetty(wqe, jettyNum);
++        });
++        return;
++    }
+     Ptr<UbController> controller =
+         GetNode() == nullptr ? nullptr : GetNode()->GetObject<UbController>();
+     const Time delay = controller == nullptr
+@@ -621,6 +644,15 @@ UbApp::OnMemTaskCompleted(uint32_t taskId)
+ {
+     NS_LOG_FUNCTION(this << taskId);
+     NS_LOG_INFO("MEM Task Completes, taskId: " << taskId);
++    const auto delay = GetNode()->GetObject<UbController>()->GetInitiatorProtocolCompletionVisibilityDelay();
++    if (delay.IsStrictlyPositive())
++    {
++        Simulator::Schedule(delay, [app = Ptr<UbApp>(this), taskId] {
++            app->MemTaskCompletesNotify(app->GetNode()->GetId(), taskId);
++            UbTrafficGen::Get()->OnTaskCompleted(taskId);
++        });
++        return;
++    }
+     MemTaskCompletesNotify(GetNode()->GetId(), taskId);
+     NS_LOG_INFO("[APPLICATION INFO] taskId: " << taskId << ",finish time:"
+                                               << Simulator::Now().GetNanoSeconds() << "ns");
+diff --git a/src/unified-bus/model/ub-app.h b/src/unified-bus/model/ub-app.h
+index 8cce744..f6769ca 100644
+--- a/src/unified-bus/model/ub-app.h
++++ b/src/unified-bus/model/ub-app.h
+@@ -144,6 +144,7 @@ private:
+ 
+     Ptr<Node> m_node;              // 当前节点
+ 
++    std::map<uint32_t, UbTrafficGen::RuntimeTask> m_longWrites;
+     uint32_t m_jettyNum = 0;       // 当前节点维护的jettynum,不会重复
+     TransportMode m_transportMode{TransportMode::RTP};
+     uint32_t m_localEntityId{1};
+diff --git a/src/unified-bus/model/ub-network-address.h b/src/unified-bus/model/ub-network-address.h
+index 5c8da53..e49c537 100644
+--- a/src/unified-bus/model/ub-network-address.h
++++ b/src/unified-bus/model/ub-network-address.h
+@@ -47,7 +47,7 @@ struct TrafficRecordView
+     uint32_t taskId{0};
+     uint32_t sourceNode{0};
+     uint32_t destNode{0};
+-    uint32_t dataSize{0};
++    uint64_t dataSize{0};
+     std::string_view opType{};
+     uint8_t priority{0};
+     std::string_view delay{};
+diff --git a/src/unified-bus/model/ub-switch.cc b/src/unified-bus/model/ub-switch.cc
+index 7f615d1..829e505 100644
+--- a/src/unified-bus/model/ub-switch.cc
++++ b/src/unified-bus/model/ub-switch.cc
+@@ -76,6 +76,11 @@ TypeId UbSwitch::GetTypeId (void)
+                       MakeEnumAccessor<VlScheduler>(&UbSwitch::m_vlScheduler),
+                       MakeEnumChecker(SP, "SP",
+                                       DWRR, "DWRR"))
++        .AddAttribute("SwitchFabricRate",
++                      "Aggregate forwarding capacity per switch, zero disables the limit.",
++                      DataRateValue(DataRate(0)),
++                      MakeDataRateAccessor(&UbSwitch::m_fabricRate),
++                      MakeDataRateChecker())
+         .AddAttribute("InPortProcessingDelay",
+                       "Fixed non-blocking input-port processing latency after route/output are "
+                       "known and before the packet becomes visible in VOQ to the allocator.",
+@@ -458,14 +463,24 @@ UbSwitch::ForwardDataPacketAfterAdmission(Ptr<Packet> packet,
+ 
+     m_queueManager->PushToInPortProcessing(inPort, outPort, priority, packet->GetSize());
+ 
+-    if (m_inPortProcessingDelay <= NanoSeconds(0)) {
++    auto delay = m_inPortProcessingDelay;
++    const auto rate = m_fabricRate.GetBitRate();
++    if (GetNodeType() == UB_SWITCH && rate != 0)
++    {
++        const auto now = Simulator::Now();
++        const auto service = int64x64_t(uint64_t{packet->GetSize()} * 8 * 1000000000000ULL) /
++                             int64x64_t(rate);
++        m_fabricReadyPs = std::max(int64x64_t(now.GetPicoSeconds()), m_fabricReadyPs) + service;
++        delay += PicoSeconds(m_fabricReadyPs.GetHigh() + (m_fabricReadyPs.GetLow() != 0)) - now;
++    }
++    if (delay <= NanoSeconds(0)) {
+         MoveInPortProcessingToVoq(packet, inPort, outPort, priority);
+         FinalizeForwardedPacketEnqueue(packet, inPort, outPort, priority);
+         return;
+     }
+ 
+     m_inPortProcessingEvents.push_back(
+-        {Simulator::Schedule(m_inPortProcessingDelay,
++        {Simulator::Schedule(delay,
+                              &UbSwitch::CompleteInPortProcessing,
+                              this,
+                              packet,
+diff --git a/src/unified-bus/model/ub-switch.h b/src/unified-bus/model/ub-switch.h
+index 9178021..c01ef30 100644
+--- a/src/unified-bus/model/ub-switch.h
++++ b/src/unified-bus/model/ub-switch.h
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#include "ns3/data-rate.h"
+ #ifndef UB_SWITCH_H
+ #define UB_SWITCH_H
+ #include "ns3/ub-ldst-packet-utils.h"
+@@ -352,6 +353,8 @@ private:
+     uint32_t m_portsNum = 1025;
+     Ptr<UbSwitchAllocator> m_allocator;
+     uint32_t m_vlNum = 16;
++    DataRate m_fabricRate{0};
++    int64x64_t m_fabricReadyPs{0};
+     Time m_inPortProcessingDelay {NanoSeconds(0)};
+     std::vector<InPortProcessingEvent> m_inPortProcessingEvents;
+     uint32_t m_forcedInPortEventResidue = 0;
+diff --git a/src/unified-bus/model/ub-traffic-gen.cc b/src/unified-bus/model/ub-traffic-gen.cc
+index 490a559..68920d1 100644
+--- a/src/unified-bus/model/ub-traffic-gen.cc
++++ b/src/unified-bus/model/ub-traffic-gen.cc
+@@ -373,7 +373,12 @@ UbTrafficGen::ConvertToRuntimeTask(const TrafficRecordView& record)
+     task.taskId = record.taskId;
+     task.sourceNode = record.sourceNode;
+     task.destNode = record.destNode;
+-    task.dataSize = record.dataSize;
++    // Keep one logical flow and one jetty. Native WQEs have 32-bit lengths.
++    constexpr uint64_t chunkBytes = 1ULL << 30;
++    NS_ABORT_MSG_IF(record.dataSize > UINT32_MAX && record.opType != "URMA_WRITE",
++                    "Oversized non-write task " << record.taskId);
++    task.dataSize = record.dataSize > UINT32_MAX ? chunkBytes : record.dataSize;
++    task.remainingWriteBytes = record.dataSize - task.dataSize;
+     task.phaseId = record.phaseId;
+     task.priority = record.priority;
+     task.delay = ParseDelayLocked(record.delay);
+@@ -987,6 +992,24 @@ UbTrafficGen::SetInitialTaskStartOffsetWindow(Time window, uint32_t seed)
+     m_initialTaskStartOffsetSeed = seed;
+ }
+ 
++void
++UbTrafficGen::OpenFlowEvents(const std::string& path)
++{
++    m_flowEvents.exceptions(std::ios::failbit | std::ios::badbit);
++    m_flowEvents.open(path);
++    m_flowEvents << "event,task_id,time_ps\n";
++}
++
++void
++UbTrafficGen::FinishFlowEvents()
++{
++    if (m_flowEvents.is_open())
++    {
++        m_flowEvents << "simulation_end,," << Simulator::Now().GetPicoSeconds() << '\n';
++        m_flowEvents.close();
++    }
++}
++
+ void
+ UbTrafficGen::EnableCanonicalOutput(std::string path, uint32_t rank)
+ {
+@@ -1001,6 +1024,10 @@ void
+ UbTrafficGen::RecordCanonicalEvent(const std::string& type, const RuntimeTask& task)
+ {
+     std::lock_guard<std::mutex> lock(m_mutex);
++    if (m_flowEvents.is_open() && type == "START")
++    {
++        m_flowEvents << "start," << task.taskId << ',' << Simulator::Now().GetPicoSeconds() << '\n';
++    }
+     if (!m_canonicalOutputEnabled || !ShouldRecordCanonicalEventLocked(task)) {
+         return;
+     }
+@@ -1092,6 +1119,10 @@ UbTrafficGen::ApplyTaskCompletion(uint32_t taskId)
+         NS_ABORT_MSG_IF(completedTask == nullptr, "Unknown completed taskId " << taskId);
+ 
+         *state = TaskState::COMPLETED;
++        if (m_flowEvents.is_open())
++        {
++            m_flowEvents << "complete," << taskId << ',' << Simulator::Now().GetPicoSeconds() << '\n';
++        }
+         RecordCanonicalCompletionLocked(*completedTask);
+         NS_LOG_DEBUG("Task " << taskId << " completion visible");
+ 
+@@ -1553,6 +1584,16 @@ UbTrafficGen::StartTask(Ptr<UbApp> app, RuntimeTask task)
+     }
+ 
+     RecordCanonicalEvent("START", task);
++    // The native transaction layer handles URMA dispatch, but LD/ST bypasses it.
++    if (task.op == RuntimeTaskOp::MEM_STORE || task.op == RuntimeTaskOp::MEM_LOAD)
++    {
++        const auto delay = app->GetNode()->GetObject<UbController>()->GetInitiatorProtocolDispatchDelay();
++        if (delay.IsStrictlyPositive())
++        {
++            Simulator::Schedule(delay, [app, task] { app->SendTraffic(task); });
++            return;
++        }
++    }
+     app->SendTraffic(task);
+ }
+ 
+diff --git a/src/unified-bus/model/ub-traffic-gen.h b/src/unified-bus/model/ub-traffic-gen.h
+index e0d3dc5..182f685 100644
+--- a/src/unified-bus/model/ub-traffic-gen.h
++++ b/src/unified-bus/model/ub-traffic-gen.h
+@@ -16,6 +16,7 @@
+ 
+ #include <cstdint>
+ #include <deque>
++#include <fstream>
+ #include <map>
+ #include <mutex>
+ #include <optional>
+@@ -100,6 +101,7 @@ public:
+         uint32_t sourceNode{0};
+         uint32_t destNode{0};
+         uint32_t dataSize{0};
++        uint64_t remainingWriteBytes{0};
+         uint32_t phaseId{0};
+         uint8_t priority{0};
+         RuntimeTaskOp op{RuntimeTaskOp::UNKNOWN};
+@@ -181,6 +183,8 @@ public:
+ 
+     void RegisterMpiTaskCompletionHandler();
+ 
++    void OpenFlowEvents(const std::string& path);
++    void FinishFlowEvents();
+     void EnableCanonicalOutput(std::string path, uint32_t rank);
+ 
+     void WriteCanonicalOutput() const;
+@@ -313,6 +317,7 @@ public:
+     bool m_canonicalOutputEnabled = false;
+     std::string m_canonicalOutputPath;
+     uint32_t m_canonicalRank = 0;
++    std::ofstream m_flowEvents;
+     std::vector<CanonicalEvent> m_canonicalEvents;
+     std::unordered_map<uint32_t, TaskCleanupRequest> m_pendingTaskCleanups{};
+     std::unordered_map<uint32_t, std::vector<UbLifecycleResourceIdentity>>
+diff --git a/src/unified-bus/model/ub-utils.cc b/src/unified-bus/model/ub-utils.cc
+index 0b91375..1944539 100644
+--- a/src/unified-bus/model/ub-utils.cc
++++ b/src/unified-bus/model/ub-utils.cc
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: GPL-2.0-only
++#include <charconv>
+ #include "ub-utils.h"
+ 
+ #include "ns3/ub-next-hop-index.h"
+@@ -1136,7 +1137,14 @@ SetTrafficRecordViewField(int fieldCount,
+         record.destNode = ParseUint32Field(field);
+         break;
+     case 3:
+-        record.dataSize = ParseUint32Field(field, "dataSize(Byte)", record.taskId);
++        {
++            uint64_t bytes = 0;
++            const auto end = field.data() + field.size();
++            const auto result = std::from_chars(field.data(), end, bytes);
++            NS_ABORT_MSG_IF(result.ec != std::errc{} || result.ptr != end,
++                            "Invalid dataSize(Byte) for task " << record.taskId);
++            record.dataSize = bytes;
++        }
+         break;
+     case 4:
+         record.opType = field;

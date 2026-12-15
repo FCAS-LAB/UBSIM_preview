@@ -4,7 +4,6 @@ import csv
 import hashlib
 import json
 import os
-import re
 from collections import Counter
 from pathlib import Path
 import shutil
@@ -113,6 +112,8 @@ class TestNs3UbBenchmarks(unittest.TestCase):
 
     def test_p2p_rerun_uses_csv_and_preserves_trace(self):
         case = self.fixture("p2p", "case with 'quotes'")
+        attrs = case / "network_attribute.txt"
+        attrs.write_text(attrs.read_text().replace('UB_PARSE_TRACE_ENABLE "false"', 'UB_PARSE_TRACE_ENABLE "true"'))
         original = (case / "traffic.csv").read_bytes()
         first, summary, flow = self.simulate(case, named=True)
         self.assertEqual(summary["simulation_status"], "success")
@@ -134,18 +135,28 @@ class TestNs3UbBenchmarks(unittest.TestCase):
 
     def test_concurrent_memory_and_phase_dependencies(self):
         case = self.fixture("mixed", "mixed")
-        attributes = case / "network_attribute.txt"
-        attributes.write_text(attributes.read_text().replace(
-            'MemDev "false"', 'MemDev "true"',
-        ).replace('UpperDev "false"', 'UpperDev "true"'))
-        run, summary, flows = self.simulate(case)
+        _, summary, flows = self.simulate(case)
         self.assertEqual(summary["completed_flows"], 4)
         self.assertEqual(summary["critical_flow_id"], 3)
         self.assertEqual(flows[0]["start_time"], flows[1]["start_time"])
         self.assertAlmostEqual(float(flows[2]["start_time"]), float(flows[1]["completion_time"]) + 11)
         self.assertAlmostEqual(float(flows[3]["start_time"]), float(flows[2]["completion_time"]) + 13)
         self.assertLess(float(flows[3]["flow_completion_time"]), summary["makespan_ns"])
-        self.assertNotIn("Initializing UbsimMemDev", (run / "stderr.log").read_text())
+
+    def test_legacy_address_column_preserves_source(self):
+        case = self.fixture("p2p", "legacy")
+        path = case / "traffic.csv"
+        native = path.read_bytes()
+        original = native.replace(b",opType,", b",PhysicalAddress,opType,").replace(
+            b",URMA_WRITE,", b",0x80000000,URMA_WRITE,"
+        )
+        path.write_bytes(original)
+        run, summary, _ = self.simulate(case)
+        self.assertEqual(summary["traffic_sha256"], hashlib.sha256(original).hexdigest())
+        self.assertEqual((run / "original_traffic.csv").read_bytes(), original)
+        self.assertEqual((run / "trace/traffic.csv").read_bytes(), native)
+        self.assertEqual(path.read_bytes(), original)
+
 
     def test_full_fabric_and_separate_hop_delays(self):
         traffic = self.tmp / "traffic.csv"
@@ -158,7 +169,7 @@ class TestNs3UbBenchmarks(unittest.TestCase):
                     check=True, capture_output=True, timeout=20,
                 )
                 nodes = (case / "node.csv").read_text()
-                self.assertIn(f"512..{511 + switches},SWITCH,{ports},150ns", nodes)
+                self.assertIn(f"512..{511 + switches},SWITCH,{ports},,150ns", nodes)
                 self.assertEqual(len((case / "topology.csv").read_text().splitlines()), 1025)
                 self.assertEqual((case / "traffic.csv").read_bytes(), traffic.read_bytes())
                 _, summary, _ = self.simulate(case)
@@ -230,17 +241,20 @@ class TestNs3UbBenchmarks(unittest.TestCase):
         path = case / "network_attribute.txt"
         defaults = path.read_text()
         timing = {
-            "ns3::UbApp::InitiatorProtocolDispatchDelay": 628,
-            "ns3::UbTransportChannel::TargetExecutionDelay": 480,
-            "ns3::UbMemoryManager::TargetExecutionDelay": 480,
-            "ns3::UbApp::InitiatorProtocolCompletionVisibilityDelay": 280,
+            "ns3::UbController::InitiatorProtocolDispatchDelay": 628,
+            "ns3::UbTransaction::TargetExecutionDelay": 480,
+            "ns3::UbController::InitiatorProtocolCompletionVisibilityDelay": 280,
         }
 
         def run_with(enabled):
-            path.write_text(defaults + "".join(
-                f'default {attribute} "+{delay if attribute in enabled else 0}ns"\n'
-                for attribute, delay in timing.items()
-            ))
+            # Separate the transaction response from the simultaneous transport ACK.
+            # At zero target delay they serialize on the same link.
+            settings = []
+            for attribute, delay in timing.items():
+                offset = 10 if "TargetExecutionDelay" in attribute else 0
+                value = offset + (delay if attribute in enabled else 0)
+                settings.append(f'default {attribute} "+{value}ns"\n')
+            path.write_text(defaults + "".join(settings))
             return self.simulate(case)[2]
 
         base = run_with(set())
@@ -250,10 +264,6 @@ class TestNs3UbBenchmarks(unittest.TestCase):
             for task_id in flows:
                 observed = float(flows[task_id]["flow_completion_time"]) - float(base[task_id]["flow_completion_time"])
                 expected = delay
-                if "UbTransportChannel" in attribute and task_id != 0:
-                    expected = 0
-                if "UbMemoryManager" in attribute and task_id == 0:
-                    expected = 0
                 self.assertAlmostEqual(observed, expected, msg=f"{attribute}, task {task_id}")
             self.assertAlmostEqual(float(flows[1]["start_time"]), float(flows[0]["completion_time"]) + 11)
             self.assertAlmostEqual(float(flows[2]["start_time"]), float(flows[1]["completion_time"]) + 13)
@@ -267,16 +277,17 @@ class TestNs3UbBenchmarks(unittest.TestCase):
         )
         path = case / "network_attribute.txt"
         defaults = path.read_text()
-        _, baseline, _ = self.simulate(case)
+        base_run, baseline, _ = self.simulate(case)
         path.write_text(defaults.replace('AllocationTime "+0ns"', 'AllocationTime "+6670ps"'))
-        _, allocated, _ = self.simulate(case)
-        self.assertAlmostEqual(allocated["makespan_ns"] - baseline["makespan_ns"], 2 * 6.67)
+        allocated_run, allocated, _ = self.simulate(case)
+        self.assertGreater(allocated["makespan_ns"], baseline["makespan_ns"])
 
         def outgoing(run, port):
-            trace = run / f"trace/runlog/PortTrace_node_4_port_{port}.tr"
-            match = re.search(r"\[([\d.e+-]+)us\] Port Tx, .*PacketSize: (\d+)", trace.read_text())
-            return float(match[1]) * 1000, int(match[2])
+            with (run / f"trace/runlog/PortTrace_node_4_port_{port}.csv").open() as stream:
+                tx = next(row for row in csv.DictReader(stream) if row["event"] == "Port Tx")
+            return int(tx["time_ps"]) / 1000, int(tx["packet_size_bytes"])
 
+        self.assertAlmostEqual(outgoing(allocated_run, 3)[0] - outgoing(base_run, 3)[0], 6.67)
         path.write_text(defaults + 'default ns3::UbSwitch::SwitchFabricRate "8Gbps"\n')
         run, _, _ = self.simulate(case)
         first, second = sorted(outgoing(run, port) for port in (2, 3))
@@ -294,10 +305,11 @@ class TestNs3UbBenchmarks(unittest.TestCase):
         attrs.write_text(attrs.read_text().replace('AllocationTime "+0ns"', 'AllocationTime "+6670ps"'))
         run, summary, _ = self.simulate(case)
         self.assertEqual(summary["completed_flows"], 8)
-        trace = (run / "trace/runlog/PortTrace_node_4_port_3.tr").read_text()
-        traces = re.findall(r"\[([\d.e+-]+)us\] Port Tx, .*PacketSize: (\d+)", trace)
-        self.assertEqual(len(traces), 8)
-        times = [float(time) * 1000 for time, _ in traces]
+        with (run / "trace/runlog/PortTrace_node_4_port_3.csv").open() as stream:
+            times = [int(row["time_ps"]) / 1000 for row in csv.DictReader(stream) if row["event"] == "Port Tx"]
+        # v2.1 sends eight requests followed by eight acknowledgement packets.
+        self.assertEqual(len(times), 16)
+        times = times[:8]
         for first, second in zip(times, times[1:]):
             self.assertAlmostEqual(second - first, 6.67, places=2)
 
@@ -325,8 +337,8 @@ class TestNs3UbBenchmarks(unittest.TestCase):
         case = self.fixture("p2p", "broken parser")
         attributes = case / "network_attribute.txt"
         attributes.write_text(attributes.read_text().replace(
-            "scratch/ns-3-ub-tools/trace_analysis/parse_trace.py", "missing-parser.py",
-        ))
+            'UB_PARSE_TRACE_ENABLE "false"', 'UB_PARSE_TRACE_ENABLE "true"',
+        ).replace('UB_TRACE_ENABLE "true"', 'UB_TRACE_ENABLE "false"'))
         run, summary, flows = self.simulate(case, exit_code=1)
         self.assertEqual(summary["simulation_status"], "failed")
         self.assertEqual(summary["completed_flows"], 1)

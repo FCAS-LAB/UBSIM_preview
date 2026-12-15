@@ -4,7 +4,7 @@
 
 ### 基础软件
 
-Linux 或 macOS，Python 3.10 及以上。从源码构建还需 Git、Bash、CMake 3.16 及以上、支持 C++20 的编译器、Make 或 Ninja、`pkg-config`，以及 `libzmq`、`fmt` 和 `spdlog` 开发库。
+Linux 或 macOS，Python 3.10 及以上。构建需要 Git、Bash、CMake 3.16 及以上、支持 C++20 的编译器和 Make 或 Ninja。
 
 ### 硬件
 
@@ -21,7 +21,7 @@ python3 scripts/run_ns3ub.py benchmark/ns3ub/smoke/p2p
 python3 scripts/run_ns3ub.py --benchmark benchmark/ns3ub/smoke/mixed
 ```
 
-Runner 在 `sims/ns-3-ub/build*/scratch/` 查找 `ub-ubsim-host`，也接受 `UBSIM_NS3_BINARY` 指定本仓库适配器构建的可执行文件。它使用构建目录下的 `lib/` 设置 `LD_LIBRARY_PATH`，并在 NS-3-UB 源码目录解析 `UB_PYTHON_SCRIPT_PATH` 等相对路径。可用 `--timeout` 设置墙钟时限，超时退出码为 124。
+默认构建使用 NS-3-UB v2.1.0（`c10ba71f`），在源码副本上应用 `ns3ub-v2.1.patch`。运行器使用 `build/ns3ub-v2.1/ub-ubsim-host`，可通过 `UBSIM_NS3_BINARY` 指定其他适配版本。用 `--timeout` 设置墙钟时限，超时退出码为 124。
 
 每个案例使用原生输入。故障开关 `UB_FAULT_ENABLE` 为 `true` 时还需提供 `fault.csv`。
 
@@ -34,13 +34,25 @@ Runner 在 `sims/ns-3-ub/build*/scratch/` 查找 `ub-ubsim-host`，也接受 `UB
 | `traffic.csv` | 原始流量，兼容原生 9 列和 UBSIM 带地址的 10 列 |
 | `network_attribute.txt` | NS-3-UB 的 `default` 和 `global` 属性 |
 
-每次运行先保存输入快照，再把快照目录交给 NS-3-UB。普通 Runner 在创建网络节点之前关闭 `UseUbsimMemDev` 和 `UseUbSimUpperDev`。MEM_LOAD 和 MEM_STORE 通过 NS-3-UB 完成。旧样例沿用每请求 **66 ns** 的内置内存处理延迟，赛题配置采用下文的端侧参数。带 `--control-endpoint` 的入口和显式启用外部设备的旧联合仿真命令维持原模式。
+独立仿真使用原生 CSV 拓扑和 LD/ST。导入旧版 10 列流量时，运行器保存 `original_traffic.csv`，仿真输入省略物理地址列。
+
+## 赛事单文件构建
+
+在与评测机同架构的 Linux 上执行。静态构建使用当前源码副本，保留本地修改，无需初始化嵌套工具仓库。
+
+```bash
+git submodule update --init sims/ns-3-ub
+JOBS=8 bash sims/ns3ub_adapter/build.sh --static
+UBSIM_NS3_BINARY="$PWD/bin/ub-ubsim-host" python3 scripts/run_ns3ub.py benchmark/ns3ub/smoke/mixed
+```
+
+提交 `bin/ub-ubsim-host` 和网络配置文件，流量由评测端提供。静态版仅支持独立仿真，输出流事件，跳过 Python trace 后处理。
 
 ## 生成与导入赛题流量
 
 [案例说明](cases/集合通信/README.md) 描述了 30 个可复现的合成流量案例。每个案例持有生成的 `traffic.csv`、`transport_channel.csv` 和流量 SHA256，默认链接 [512 节点 800G 拓扑](cases/topoexample/lingqu_512_800g/README.md) 的公共配置。[拓扑示例](cases/topoexample/README.md) 同时保留 400G 方案和原有小规模模板。功能验证使用独立的 [smoke 流量](smoke/README.md)。
 
-生成脚本可复现仓库内的流量。已有生成数据可直接运行。运行 07–15 和 25–27 前请用上面的构建命令更新适配器，这些案例中有超过旧版单流上限的 URMA 写入。
+已有案例可直接运行。RTP 模式下，超过 32 位长度上限的 URMA_WRITE 在同一 Jetty 上顺序提交多个至多 1 GiB 的 WQE，保留原任务 ID、总字节数和依赖关系，按最后一个 WQE 的完成时间计分。分段会引入额外协议开销。
 
 ```bash
 python3 scripts/generate_lingqu_traffic.py
@@ -73,12 +85,12 @@ python3 scripts/prepare_ns3ub_case.py /path/to/official-case \
 | 800 Gbps | 128 × 800 Gbps = 102.4 Tbps | 16 × 800 Gbps = 12.8 Tbps | 8 台叶交换机、4 台脊交换机 |
 
 - **物理链路**。每行 `topology.csv` 建立一条双向 `UbLink`。两端各由 `UbPort` 按链路速率进行序列化，`UbLink::TransmitStart` 每段每方向附加 30 ns。每条物理链路仅写一行。
-- **交换机转发**。`node.csv` 的 `SWITCH` 行设置 `forwardDelay=150ns`。赛题模板启用 `UbSwitch::EnableForwardingPipeline`，让每个被转发的报文在进入 VOQ 前经过 150 ns 的独立流水时延。端口仍通过 VOQ 与 egress 仲裁，实际完成时间还含排队、序列化和协议开销。旧模型默认由 `UbSwitchAllocator::AllocationTime` 解释 `forwardDelay`。该逐包仲裁间隔会限制端口速率，赛题拓扑设置为 **6.67 ns**（6670 ps），与转发流水时延和链路传播时延分别生效。当前仲裁器按输出端口逐包调度，分配间隔可能成为小包瓶颈。
+- **交换机时延**。五列 `node.csv` 的 `forwardDelay` 为 150 ns，`allocationDelay` 留空时使用 `UbSwitchAllocator::AllocationTime`，赛题设为 6.67 ns。
 - **交换容量**。共用拓扑的所有交换机启用 `UbSwitch::SwitchFabricRate=102400Gbps`。转发报文在进入出端口 VOQ 前共用该交换机的按字节计量服务，双向经过同一交换机的转发报文共用预算，每个报文计一次。该服务按转发请求顺序分配发送时隙，连续报文累积亚皮秒服务量，实际放行时刻向上对齐到 ps。该时隙与 150 ns 固定流水时延独立。链路还各自按物理端口速率发送。共享服务是对交换结构容量的工程建模，具体硬件调度仍需赛题规则确认。
-- **端侧时延**。`UbApp::InitiatorProtocolDispatchDelay=628ns` 把任务接纳和协议提交分开。`UbTransportChannel::TargetExecutionDelay=480ns` 延后旧版 URMA 数据确认的发送，多个确认的处理时延可重叠。锁定版本把传输确认和目标执行耦合在一起，这里用确认门控近似目标执行阶段。原生 MEM 通过 `UbMemoryManager::TargetExecutionDelay=480ns` 在目标端请求处理处生效，替换赛题配置中的旧默认值 66 ns。源端确认后再经过 `UbApp::InitiatorProtocolCompletionVisibilityDelay=280ns` 才完成任务并释放依赖。
+- **端侧时延**。发起端使用 `UbController` 的协议分发时延 628 ns 和完成可见时延 280 ns。目标端使用 `UbTransaction::TargetExecutionDelay` 480 ns。LD/ST 路径使用相同的配置。
 - **端侧聚合**。候选模板暂按连续的 32 张卡或 16 张卡组成一个物理聚合边界。每组在 `node.csv` 中占一行 ID 范围，每张逻辑卡占用其中一条独立仿真接入链路。组的真实链路速率之和为 12.8 Tbps。该分组是工程假设，官方的物理聚合单元、卡到端口映射和是否需要共享端侧调度均待确认。512 卡模型里，每个 `DEVICE` 当前只拥有 400 Gbps 或 800 Gbps 的一条链路。
-- **VL 和 Priority**。`UB_VL_NUM=8` 用于 switch VOQ、流控和报头的 VL 数量。`UB_PRIORITY_NUM=8` 单独配置协议优先级范围。URMA 的 TP Priority 直接写入报文的 VL，并作为交换机队列索引。当前映射为 0–7 一一对应，多个 Priority 到同一 VL 的映射尚未实现。MEM 请求和响应使用 `UbApiLdstThread::QueuePriority` 和 `UbApiLdst::QueuePriority`。导入器对单一 MEM 优先级配置相同队列，混合 MEM 优先级需要扩展。
-- **入口缓冲**。共用拓扑采用上游示例的 `UbQueueManager::BufferSize=12582912`，即每入口端口和 VL 的缓冲限制为 12 MiB。使用类默认的 2 MiB 时，30 号混合案例中的一部分 URMA 流未完成。缓冲属于基线配置选择，赛题固定的链路带宽、转发容量和各段时延照原值配置。
+- **VL 和 Priority**。配置 8 个 VL 和 8 个优先级。导入器将 MEM 优先级写入 `UbLdstInstance::QueuePriority`。
+- **入口缓冲**。每个入口端口的每个 VL 预留 12 MiB（`UbQueueManager::ReservePerQueueBytes`）。赛题保留 TP 连接至仿真结束，避免在加载阶段遍历已分配的连接。
 
 ## 可配置项和待确认规则
 
@@ -86,6 +98,6 @@ python3 scripts/prepare_ns3ub_case.py /path/to/official-case \
 
 ## 结果
 
-每次启动创建独立的 `runs/YYYYMMDD_HHMMSS_<后缀>/`。该目录包含 `stdout.log`、`stderr.log`、`summary.json` 和 `flow_results.csv`。子目录 `trace/` 保留 CSV/TXT 快照、皮秒级 `flow_events.csv`、原生 `runlog/` 及开启解析时的 `output/`。
+每次启动创建独立的 `runs/` 子目录，包含日志、`summary.json`、`flow_results.csv` 和 `trace/` 输入快照。赛题默认只记录 `flow_events.csv`。开启详细追踪和解析需要初始化 `scratch/ns-3-ub-tools` 子模块。
 
 `flow_results.csv` 的时间列单位为 ns。开始时间取 `UbApp` 接纳任务的时刻，完成时间取发起端应用可见的完成时刻。FCT 等于两者之差，从 phase 依赖解除、流量配置中的启动延迟结束后开始计时。原生任务 Trace 的开始事件仍对应协议提交。Makespan 取最后一个流的绝对完成时间，同一时刻完成时选较小的任务 ID。任务未全部完成时，汇总 Makespan 为 `null`，已记录的逐流时间仍保留。

@@ -1,10 +1,10 @@
 # UBSIM_Preview
 
-本分支提供独立运行的 NS-3-UB 网络仿真案例，包括双节点验证样例和灵衢 512 节点 benchmark。
+本分支提供独立运行的 NS-3-UB v2.1.0 网络仿真案例，包括双节点验证样例和灵衢 512 节点 benchmark。
 
 ## 快速开始
 
-准备好 Git、Python 3.10 或更高版本、CMake、C++ 工具链、pkg-config、libzmq、fmt 和 spdlog 后，在终端执行以下命令，构建 NS-3-UB 并运行双节点点对点样例。
+准备好 Git、Python 3.10 或更高版本、CMake、支持 C++20 的编译器和 Make 或 Ninja 后，在终端执行以下命令，构建 NS-3-UB 并运行双节点点对点样例。
 
 ```bash
 git clone https://github.com/FCAS-LAB/UBSIM_preview.git
