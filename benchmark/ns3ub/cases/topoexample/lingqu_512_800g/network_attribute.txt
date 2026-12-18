@@ -1,7 +1,7 @@
 default ns3::UbSwitchAllocator::AllocationTime "+6670ps"
 default ns3::UbPort::UbDataRate "800Gbps"
 default ns3::UbApp::EnableMultiPath "false"
-default ns3::UbSwitch::FlowControl "NONE"
+default ns3::UbSwitch::FlowControl "CBFC"
 default ns3::UbLdstInstance::QueuePriority "1"
 
 global UB_FAULT_ENABLE "false"
