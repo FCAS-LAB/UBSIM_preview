@@ -16,4 +16,4 @@ python3 scripts/run_ns3ub.py benchmark/ns3ub/smoke/p2p
 
 已经构建过的仓库可以直接执行最后一条命令。运行结果保存在案例目录的 `runs/` 下，`summary.json` 记录完成流数和 Makespan。
 
-其他案例和配置方法见 [NS-3-UB Benchmark](benchmark/ns3ub/README.md)。
+[灵衢赛题流量表](benchmark/ns3ub/cases/集合通信/README.md)列出 15 个公开用例和 15 个扩展用例的配置、流数与理论时延。其他案例和配置方法见 [NS-3-UB Benchmark](benchmark/ns3ub/README.md)。

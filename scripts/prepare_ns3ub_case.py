@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 from collections import Counter
+from itertools import combinations
 from pathlib import Path
 
 from run_ns3ub import ROOT, TRAFFIC_COLUMNS, TrafficTask, read_traffic
@@ -56,12 +57,14 @@ def routes(cards: int, leaf_capacity: int, leaf_count: int, spine_count: int):
             yield cards + leaf_count + spine, destination, 0, spine_ports, " ".join(["2"] * lanes_per_spine)
 
 
-def tp_channels(tasks: dict[int, TrafficTask], leaves: dict[int, int]):
+def tp_channels(tasks: dict[int, TrafficTask], leaves: dict[int, int], full_mesh: int | None = None):
     pairs = {
         (*sorted((task.source, task.destination)), task.priority)
         for task in tasks.values()
         if task.operation == "URMA_WRITE"
     }
+    if full_mesh is not None:
+        pairs.update((a, b, 7) for a, b in combinations(range(full_mesh), 2))
     next_tpn = Counter()
     for left, right, priority in sorted(pairs):
         metric = 2 if leaves[left] == leaves[right] else 4
@@ -97,8 +100,9 @@ def read_workload(case: Path, traffic: Path | None, leaves: dict[int, int]):
 
 
 def write_workload(case: Path, tasks: dict[int, TrafficTask], payload: bytes | None,
-                   digest: str | None, leaves: dict[int, int]) -> None:
-    write_csv(case / "transport_channel.csv", CHANNEL_COLUMNS, tp_channels(tasks, leaves))
+                   digest: str | None, leaves: dict[int, int],
+                   full_mesh: int | None = None) -> None:
+    write_csv(case / "transport_channel.csv", CHANNEL_COLUMNS, tp_channels(tasks, leaves, full_mesh))
     target = case / "traffic.csv"
     if payload is not None and digest is not None:
         if not target.exists() or target.read_bytes() != payload:
@@ -138,7 +142,8 @@ def link_config(source: Path, destination: Path) -> None:
     destination.symlink_to(os.path.relpath(source, destination.parent.resolve()))
 
 
-def import_shared(case: Path, topology: Path, traffic: Path | None) -> None:
+def import_shared(case: Path, topology: Path, traffic: Path | None, *,
+                  full_mesh: int | None = None) -> None:
     if case.resolve() == topology:
         raise ValueError("Use a case directory separate from the shared topology")
     for name in TOPOLOGY_FILES:
@@ -193,7 +198,7 @@ def import_shared(case: Path, topology: Path, traffic: Path | None) -> None:
         if case_attributes.is_symlink():
             case_attributes.unlink()
         case_attributes.write_text(configured_attributes)
-    write_workload(case, tasks, payload, digest, leaves)
+    write_workload(case, tasks, payload, digest, leaves, full_mesh)
     print(f"{case}: shared topology {topology}")
 
 

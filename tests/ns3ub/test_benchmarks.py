@@ -39,7 +39,7 @@ class TestTrafficInput(unittest.TestCase):
             read_traffic(payload.replace(b"URMA_WRITE", b"MEM_LOAD"))
 
     def test_lingqu_p2p_uses_one_flow_per_random_pair(self):
-        for name, mib in (("01_512mb", 512), ("02_20mb", 20), ("03_1mb", 1)):
+        for name, mib in (("01_64mb", 64), ("02_20mb", 20), ("03_1mb", 1)):
             with self.subTest(case=name):
                 tasks = read_traffic((LINGQU / "p2p" / name / "traffic.csv").read_bytes())
                 endpoints = Counter(node for task in tasks.values()
@@ -49,17 +49,20 @@ class TestTrafficInput(unittest.TestCase):
                 self.assertTrue(all(task.source < 256 <= task.destination for task in tasks.values()))
 
     def test_lingqu_all2all_divides_total_across_remote_ranks(self):
-        for name, mib in (("04_1gb_total", 1024), ("05_128mb_total", 128), ("06_16mb_total", 16)):
+        for name, mib in (("04_16mb_total", 16), ("05_8mb_total", 8), ("06_2mb_total", 2)):
             with self.subTest(case=name):
                 tasks = read_traffic((LINGQU / "all2all" / name / "traffic.csv").read_bytes())
+                self.assertTrue(all(t.source % 32 == t.destination % 32 and t.source != t.destination
+                                    for t in tasks.values()))
+                self.assertEqual(len({(t.source, t.destination) for t in tasks.values()}), 512 * 15)
                 source_counts = Counter(task.source for task in tasks.values())
-                self.assertEqual(source_counts, dict.fromkeys(range(512), 511))
-                self.assertEqual({task.data_size for task in tasks.values()}, {mib * 1024**2 // 511})
+                self.assertEqual(source_counts, dict.fromkeys(range(512), 15))
+                self.assertEqual({task.data_size for task in tasks.values()}, {mib * 1024**2 // 15})
 
     def test_lingqu_mixed_kv_reads_split_each_client_budget(self):
         for path in sorted((LINGQU / "mixed").glob("[0-9][0-9]_*/traffic.csv")):
             case_id = int(path.parent.name.split("_", 1)[0])
-            size = (128 * 1024**2, 64 * 1024**2, 2 * 1024)[(case_id - 25) % 3]
+            size = (512 * 1024, 128 * 1024, 2 * 1024)[(case_id - 25) % 3]
             with self.subTest(case=case_id):
                 tasks = read_traffic(path.read_bytes())
                 reads = [task for task in tasks.values() if task.operation == "MEM_LOAD"]
@@ -69,13 +72,39 @@ class TestTrafficInput(unittest.TestCase):
                 self.assertTrue(all(256 <= task.destination < 512 for task in reads))
                 self.assertEqual({task.task_id for task in reads}, set(range(256 * 8)))
 
-    def test_lingqu_token_routing_keeps_each_remote_expert_choice(self):
+    def test_lingqu_token_routing_aggregates_by_directed_pair(self):
         traffic = LINGQU / "all2allv/token_routing/22_bs64_ep128/traffic.csv"
         tasks = read_traffic(traffic.read_bytes())
-        self.assertEqual({task.data_size for task in tasks.values()}, {7 * 1024})
-        self.assertLess(len({(task.source, task.destination) for task in tasks.values()}), len(tasks))
+        self.assertEqual(sum(task.data_size for task in tasks.values()), 65031 * 7 * 1024)
+        self.assertTrue(all(task.data_size % (7 * 1024) == 0 for task in tasks.values()))
+        self.assertEqual(len({(task.source, task.destination) for task in tasks.values()}), len(tasks))
         self.assertTrue(all(0 <= task.source < 128 and 0 <= task.destination < 128
                             and task.source != task.destination for task in tasks.values()))
+
+    def test_lingqu_catalog(self):
+        public = (LINGQU / "public.txt").read_text().splitlines()
+        self.assertEqual(public, "01 03 04 06 07 09 11 13 16 19 20 24 26 29 30".split())
+        rows = [line.split("|") for line in (LINGQU / "README.md").read_text().splitlines()
+                if line.startswith("| [")]
+        self.assertEqual(len(rows), 30)
+        for number, row in enumerate(rows, 1):
+            label = f"{number:02}"
+            self.assertTrue(row[1].strip().startswith(f"[{label}]("))
+            self.assertEqual(row[2].strip(), "公开" if label in public else "扩展")
+            path = LINGQU / row[1].split("(")[1].split(")")[0]
+            self.assertTrue(path.is_file())
+            tx, rx = Counter(), Counter()
+            with path.with_name("traffic.csv").open() as stream:
+                for count, task in enumerate(csv.DictReader(stream), 1):
+                    src, dst = task["sourceNode"], task["destNode"]
+                    if task["opType"] == "MEM_LOAD":
+                        src, dst = dst, src
+                    tx[src] += int(task["dataSize(Byte)"])
+                    rx[dst] += int(task["dataSize(Byte)"])
+            self.assertEqual(row[6].strip(), f"{sum(tx.values()) / 1024**3:.3f}")
+            self.assertEqual(row[7].strip(), f"{count:,}")
+            peak = max(max(tx.values()), max(rx.values()))
+            self.assertEqual(row[8].strip(), f"{peak / 1_600_000 + 1.388:.3f}")
 
 
 class TestNs3UbBenchmarks(unittest.TestCase):

@@ -50,7 +50,7 @@ UBSIM_NS3_BINARY="$PWD/bin/ub-ubsim-host" python3 scripts/run_ns3ub.py benchmark
 
 ## 生成与导入赛题流量
 
-[案例说明](cases/集合通信/README.md) 描述了 30 个可复现的合成流量案例。每个案例持有生成的 `traffic.csv`、`transport_channel.csv` 和流量 SHA256，默认链接 [512 节点 800G 拓扑](cases/topoexample/lingqu_512_800g/README.md) 的公共配置。[拓扑示例](cases/topoexample/README.md) 同时保留 400G 方案和原有小规模模板。功能验证使用独立的 [smoke 流量](smoke/README.md)。
+[案例说明](cases/集合通信/README.md) 列出 15 个[公开用例](cases/集合通信/public.txt)和 15 个扩展用例，以及各自的 12.8 Tbps 理论参考时延。每个案例持有生成的 `traffic.csv`、`transport_channel.csv` 和流量 SHA256，默认链接 [512 节点 800G 拓扑](cases/topoexample/lingqu_512_800g/README.md) 的公共配置。[拓扑示例](cases/topoexample/README.md) 同时保留 400G 方案和原有小规模模板。功能验证使用独立的 [smoke 流量](smoke/README.md)。
 
 已有案例可直接运行。RTP 模式下，超过 32 位长度上限的 URMA_WRITE 在同一 Jetty 上顺序提交多个至多 1 GiB 的 WQE，保留原任务 ID、总字节数和依赖关系，按最后一个 WQE 的完成时间计分。分段会引入额外协议开销。
 
@@ -61,7 +61,7 @@ python3 scripts/run_ns3ub.py 'benchmark/ns3ub/cases/集合通信/p2p/03_1mb'
 
 点对点、按流和逐 token All-to-Allv 由 [合并版生成器](../../scripts/traffic_maker_merged.py) 提供，模式分别为 `pair`、`alltoallv` 和 `alltoallv_pertoken`。混合案例沿用生成器的 KV 目标及字节数，并在案例中用 `MEM_LOAD` 表示读取。
 
-04–06 由上游 `ns-3-ub-tools` 的 `ub_tools.py`（提交 `2900917`）生成。要调用该工具，在已装好其 Python 依赖的环境中为 `generate_lingqu_traffic.py` 传入 `--ub-tools /path/to/ub_tools.py`。本地默认生成方式使用同一 pairwise 排列，无需另外检出上游工具。两种方式都把 511 个远端节点放进同一 phase。
+04–06 可使用上游 `ns-3-ub-tools` 的 `ub_tools.py`（提交 `2900917`）生成。要调用该工具，在已装好其 Python 依赖的环境中为 `generate_lingqu_traffic.py` 传入 `--ub-tools /path/to/ub_tools.py`。本地默认生成方式使用同一 pairwise 排列，无需另外检出上游工具。两种方式均按节点编号模 32 分组，每组 16 个节点，在同一 phase 内向组内其余 15 个节点发送。
 
 正式赛题 CSV 到位后，用同一公共拓扑，在独立案例目录原样导入。
 

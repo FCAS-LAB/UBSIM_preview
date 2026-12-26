@@ -220,6 +220,8 @@ def generate_race0(
     enable_pair_traffic: bool = False,
     pair_datasize_kb=None,
     pair_dst_num: int = 1,
+    *,
+    token_limit: int | None = None,
 ):
     if topk > experts:
         raise ValueError(f"topk ({topk}) cannot exceed expert count ({experts})")
@@ -257,8 +259,11 @@ def generate_race0(
     task_id = 0
     skipped_self = 0
     for src_node in sender_nodes:
-        for _ in range(batchsize):
+        for token in range(batchsize):
             selected_experts = rng.sample(range(experts), topk)
+            # Consume the original random sequence for later senders and KV targets.
+            if token_limit is not None and token >= token_limit:
+                continue
             for expert in selected_experts:
                 dest_node = expert_to_node[expert]
                 if dest_node == src_node:
